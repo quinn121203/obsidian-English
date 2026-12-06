@@ -51,7 +51,7 @@ const sampleOf = (term) => { const s = doc(term).sample; if (s) return s; const 
 /** 没测过的义项优先，其次到期最早；都没到期就 -1 */
 const pickSense = (term, n, sn) => { const rows = [...Array(n)].map((_, i) => sn[`s-${term}-${i}`] || [0, 0, '']), fresh = rows.findIndex((r) => !r[2]); if (fresh >= 0) return fresh; const soon = rows.map((r, i) => [String(r[2]), i]).filter(([du]) => du <= day()).sort((a, b) => a[0].localeCompare(b[0]))[0]; return soon ? soon[1] : -1; };
 /** 同词的其它义项绝不做干扰项，否则两个都对 */
-const senseCard = (c, term, senses, i) => { const m = mix(`s-${term}-${i}`, [senses[i], ...poolZh('reading', senses[i], 3, term).filter((x) => !senses.includes(x) && x !== senses[i])].slice(0, 4), 0); return Object.assign({}, c, { question: i === 0 ? `${term} 最常用的意思是：` : `${term} 除了「${senses[0]}」，还可以表示：`, options: m.options, answer: m.answer, senseIdx: i, zh: senses.join('；'), reveal: { 义项: senses.map((s, k) => `${k + 1}. ${s}`).join('　'), 例句: doc(term).sample } }); };
+const senseCard = (c, term, senses, i) => { const ds = (c.distractors || []).filter((x) => !senses.includes(x)).slice(0, 3), pool = ds.length === 3 ? [senses[i], ...ds] : [senses[i], ...poolZh('reading', senses[i], 3, term).filter((x) => !senses.includes(x) && x !== senses[i])].slice(0, 4), m = mix(`s-${term}-${i}`, pool, 0); return Object.assign({}, c, { question: i === 0 ? `${term} 最常用的意思是：` : `${term} 除了「${senses[0]}」，还可以表示：`, options: m.options, answer: m.answer, senseIdx: i, zh: senses.join('；'), reveal: { 义项: senses.map((s, k) => `${k + 1}. ${s}`).join('　'), 例句: doc(term).sample } }); };
 
 // ---------- 状态 ----------
 const stateFile = () => d(SUB.log, 'state.json'), saveState = (st) => (put(stateFile(), JSON.stringify(st) + '\n'), st);
