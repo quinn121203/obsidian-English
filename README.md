@@ -40,6 +40,7 @@ Anki 的问题是**卡片和你的笔记是两份东西**。你得把笔记里�
 node _系统/scripts/vocab.js serve --port 8787
 
 # 手机连同一个 wifi，打开终端里打印的地址
+# 公共 wifi 下先在 _系统/config.json 填 serveToken，打印的链接会自动带上 ?token=
 ```
 
 第一次跑看到的队列可能是空的 —— 因为 `词汇/词卡/` 还没东西。复制 `_系统/templates/word.md`，改一个词进去：

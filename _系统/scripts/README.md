@@ -145,10 +145,21 @@ v14 → v15 的变化：写作改成挖真句子（`writing.json` 的 `sample`�
 ```bash
 node scripts/vocab.js serve --port 8787 --limit 30 --open
 node scripts/vocab.js serve --local        # 只绑 127.0.0.1，手机连不上
+node scripts/vocab.js serve --no-token     # 关掉令牌校验（默认读 config.serveToken）
+node scripts/vocab.js serve --token=abcd   # 临时换一个令牌
 ```
 
 监听 `0.0.0.0`，启动时打印局域网地址（网页右上「···」也能看/复制）。手机连同一个 wifi，浏览器输那个地址即可：
 **手机上的评分直接写回电脑里的 `词汇/词卡/*.md` 和 `state.json`，不经过任何云端。**
+
+`config.json` 里的 `serveToken` 非空时，所有 `/api/*` 必须带令牌，否则 **401**：
+
+- 方式一：地址后面加 `?token=xxxx`（启动打印的链接已经带好，手机直接点/输）
+- 方式二：请求头 `x-vocab-token: xxxx`
+
+静态资源（页面本身）不受限，所以页面能打开但数据取不到。**公共 wifi 下务必设令牌**，否则同网任何人都能读写你的词卡。留空或 `--no-token` 则不校验。
+
+局域网地址会自动跳过代理的 TUN 网卡（`198.18.0.0/15`、`169.254.0.0/16`），优先取 `192.168.*` / `10.*` / `172.16-31.*` —— 否则手机上那行地址会指向代理网卡、根本连不上。
 
 | 接口 | 说明 |
 |---|---|
@@ -222,6 +233,23 @@ node vocab.js sync --device 笔记本      # 真推 + 真拉
 | `vocab_pending` | ↓ 下行 | 手机在外网练完的评分，`merged_at` 为空的是待合并 | 未合并的会一直在；已合并的只是回执 |
 
 认证走 Supabase Auth 邮箱密码（`/auth/v1/token?grant_type=password`），access_token 缓存在 `_系统/logs/.sb-token.json`，过期前 60 秒自动续，401 时重试一次。**没有 service_role key，没有明文密码进仓库**——`_系统/config.json` 在 `.gitignore` 里。
+
+## config.json 字段
+
+复制 `_系统/config.example.json` 改，全部字段见那张示例。四个是 Supabase 用的，两个是可选的：
+
+| 字段 | 必填 | 作用 |
+|---|---|---|
+| `url` / `anonKey` / `email` / `password` | 用 `sync` 时必填 | Supabase 项目地址、publishable key、账号密码 |
+| `serveToken` | 否 | `serve` 的访问令牌。非空则 `/api/*` 必须带 `?token=`，留空不校验 |
+| `dirs` | 否 | 覆盖 vault 里的目录名，共 9 个键（`word` / `gap` / `log` / `tpl` / `app` / `cards` / `inbox` / `wr` / `sp`）。**换 vault 结构不用改代码** |
+| `rules` | 否 | 覆盖错题笔记里的字段名，共 6 个键（`qid` / `stem` / `right` / `raw` / `mine` / `why`）。你的笔记用别的叫法（比如「题干」「标准答案」）时改这里 |
+
+两个可选段都是**整段覆盖**：写几个键就覆盖几个，没写的用代码里的默认值。所以只想改一处目录名，写一行就够：
+
+```json
+{ "url": "…", "anonKey": "…", "email": "…", "password": "…", "dirs": { "word": "Vocabulary/cards" } }
+```
 
 `sense` 的义项进度（`state.senses`）和笔记卡（`state.notes`）都从日志回填，所以 `vocab_reviews` 一旦完整，换台电脑 clone 下来跑一次 `sync` 就能把调度状态长回来 —— 前提是 md 也在（那是你另一条 git 私有仓的事）。
 

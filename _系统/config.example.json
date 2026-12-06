@@ -2,5 +2,28 @@
   "url": "https://xxxxxxxxxxxx.supabase.co",
   "anonKey": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9....（Project Settings → API → anon public）",
   "email": "你的登录邮箱（在 Supabase Authentication → Users 里建一个）",
-  "password": "那个账号的密码"
+  "password": "那个账号的密码",
+
+  "serveToken": "建议填一串随机字符（8 位够），serve 绑 0.0.0.0 时只有带 ?token=… 的请求能读写；留空=不校验，同一 wifi 下任何设备都能读写",
+
+  "dirs": {
+    "word": "词汇/词卡",
+    "gap": "词汇/缺口",
+    "log": "_系统/logs",
+    "tpl": "_系统/templates",
+    "app": "_系统/app",
+    "cards": "_系统/app/cards",
+    "inbox": "_系统/inbox",
+    "wr": "写作",
+    "sp": "口语"
+  },
+
+  "rules": {
+    "qid": "Q\\d+",
+    "stem": "题目",
+    "right": "正确答案",
+    "raw": "原文",
+    "mine": "我的答案",
+    "why": "错因"
+  }
 }

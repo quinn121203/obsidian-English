@@ -115,7 +115,9 @@ function toast(m) {
   if (!t) { t = document.createElement('div'); t.id = 'toast'; t.className = 'toast'; document.body.appendChild(t); }
   t.textContent = m; t.classList.add('on'); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('on'), 2400);
 }
-const post = async (url, body) => (await (await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json());
+const TK = new URLSearchParams(location.search).get('token') || '';
+const api = (u) => (TK ? u + (u.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(TK) : u);   // serve 设了令牌时，每个 /api 请求都带上
+const post = async (url, body) => (await (await fetch(api(url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json());
 const copy = (text) => navigator.clipboard.writeText(text).then(() => toast('已复制'), () => {
   const w = document.createElement('textarea'); w.value = text; document.body.appendChild(w); w.select(); document.execCommand('copy'); w.remove(); toast('已复制');
 });
@@ -419,11 +421,11 @@ async function boot() {
   if (synth) synth.cancel();
   paintPend();
   if (pend().length) flush();
-  fetch('/api/gaps').then((r) => r.json()).then((g) => { $('#gnum').textContent = `${g.total || 0} 个`; if (!S.net && g.net) $('#net').textContent = g.net; }).catch(() => {});
+  fetch(api('/api/gaps')).then((r) => r.json()).then((g) => { $('#gnum').textContent = `${g.total || 0} 个`; if (!S.net && g.net) $('#net').textContent = g.net; }).catch(() => {});
   if (S.view === 'chat') return chatView();
   $('#stage').innerHTML = '<div class="card"><div class="center"><p class="aside">载入队列…</p></div></div>';
   try {
-    const j = await (await fetch(`/api/queue?ability=${encodeURIComponent(S.view)}`)).json();
+    const j = await (await fetch(api(`/api/queue?ability=${encodeURIComponent(S.view)}`))).json();
     if (!j.ok) throw new Error(j.error || '载入失败');
     Object.assign(S, { queue: j.queue || [], done: j.done || 0, i: 0, session: [], net: j.net || '' });
     if (S.net) $('#net').textContent = S.net;
@@ -438,7 +440,7 @@ $$('.tab').forEach((t) => t.addEventListener('click', () => { if (t.dataset.a ==
 $('#pend').addEventListener('click', flush); $('#flushbtn').addEventListener('click', flush); $('#exportbtn').addEventListener('click', exportPend);
 $('#openadd').addEventListener('click', openAdd); $('#adobtn').addEventListener('click', doAdd);
 $('#ae').addEventListener('keydown', (e) => { if (e.key === 'Enter') doAdd(); });
-$('#copyNet').addEventListener('click', () => copy(S.net || '').then(() => toast('地址已复制')));
+$('#copyNet').addEventListener('click', () => copy(api(S.net || '')).then(() => toast(TK ? '地址已复制（含令牌）' : '地址已复制')));
 $('#openset').addEventListener('click', () => $('#set').classList.add('on'));
 $$('.sheet').forEach((s) => s.addEventListener('click', (e) => { if (e.target === s) s.classList.remove('on'); }));
 document.addEventListener('keydown', (e) => {

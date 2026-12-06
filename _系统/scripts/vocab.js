@@ -438,9 +438,16 @@ async function cmdSync(o) {
 }
 
 // ---------- serve ----------
-const lanUrl = (port) => { for (const list of Object.values(os.networkInterfaces())) for (const a of list || []) if (a.family === 'IPv4' && !a.internal) return `http://${a.address}:${port}`; return `http://localhost:${port}`; };
+const lanUrl = (port) => {                                                                    // 代理的 TUN 网卡（198.18/15）会被当成局域网，手机连不上，必须排掉
+  const ips = [];
+  for (const list of Object.values(os.networkInterfaces())) for (const a of list || []) if (a.family === 'IPv4' && !a.internal) ips.push(a.address);
+  const real = ips.find((ip) => /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip)) || ips.find((ip) => !/^(198\.1[89]\.|169\.254\.)/.test(ip));
+  return `http://${real || 'localhost'}:${port}`;
+};
 function cmdServe(o) {
   const port = Number(o.port || 8787), limit = Number(o.limit || 30), APP = d(SUB.app);
+  const TOKEN = o.noToken ? '' : one(o.token !== undefined && o.token !== true ? o.token : safe(() => JSON.parse(read(CFG())).serveToken, ''));   // --no-token 或 --token= 关闭；--token=xxx 覆盖
+  const qs = TOKEN ? `?token=${encodeURIComponent(TOKEN)}` : '';
   try { cmdMine({ quiet: true }); } catch (e) { console.warn(`  ⚠ 抽卡跳过：${e.message}`); }
   try { mergeInbox(); } catch (e) { console.warn(`  ⚠ 并入跳过：${e.message}`); }
   state();
@@ -465,6 +472,7 @@ function cmdServe(o) {
   http.createServer((req, res) => {
     const url = new URL(req.url, 'http://x'), p = url.pathname;
     try {
+      if (p.startsWith('/api/') && TOKEN && url.searchParams.get('token') !== TOKEN && req.headers['x-vocab-token'] !== TOKEN) return out(res, 401, { ok: false, error: '缺令牌：地址后面要带 ?token=…（见启动时打印的链接）' });
       if (p === '/api/queue') { const ability = url.searchParams.get('ability') || 'reading'; if (!KINDS.includes(ability)) return out(res, 400, { ok: false, error: 'ability 不合法' }); return out(res, 200, { ok: true, ability, net: lanUrl(port), done: todayCount(ability), queue: buildQueue(ability, limit) }); }
       if (p === '/api/gaps') { const list = [...gapIndex()].map(([term, g]) => ({ term, zh: g.zh, date: g.date })).sort((a, b) => b.date.localeCompare(a.date)); return out(res, 200, { ok: true, total: list.length, net: lanUrl(port), gaps: list.slice(0, 80) }); }
       if (POST[p] && req.method === 'POST') return bodyIn(req, (b) => (b ? POST[p](b, res) : out(res, 400, { ok: false, error: 'JSON 非法' })));
@@ -474,8 +482,8 @@ function cmdServe(o) {
       return send(res, 200, fs.readFileSync(file), MIME[path.extname(file)] || 'application/octet-stream');
     } catch (e) { return out(res, 500, { ok: false, error: e.message }); }
   }).listen(port, o.local ? '127.0.0.1' : '0.0.0.0', () => {
-    console.log(['════════════════════════════════', ` 电脑   http://localhost:${port}`, ` 手机   ${lanUrl(port)}   （同一个 wifi 直接输这个）`, ` 卡片   ${KINDS.map((k) => `${k} ${k === 'writing' ? writingCards().length : stock(k).length}`).join(' · ')}`, ` 缺口   ${gapIndex().size} 个说不出来的词`, '════════════════════════════════'].join('\n'));
-    if (o.open) require('child_process').spawn('cmd', ['/c', 'start', '', `http://localhost:${port}`], { stdio: 'ignore' });
+    console.log(['════════════════════════════════', ` 电脑   http://localhost:${port}${qs}`, ` 手机   ${lanUrl(port)}${qs}   （同一个 wifi 直接输这个）`, TOKEN ? ' 令牌   已开启（config.serveToken；公共 wifi 下也别随便给链接）' : ' 令牌   未设（任何同网设备都能读写，公共 wifi 建议在 config.json 填 serveToken）', ` 卡片   ${KINDS.map((k) => `${k} ${k === 'writing' ? writingCards().length : stock(k).length}`).join(' · ')}`, ` 缺口   ${gapIndex().size} 个说不出来的词`, '════════════════════════════════'].join('\n'));
+    if (o.open) require('child_process').spawn('cmd', ['/c', 'start', '', `http://localhost:${port}${qs}`], { stdio: 'ignore' });
   });
 }
 
