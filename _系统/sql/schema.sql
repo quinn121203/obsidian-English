@@ -54,6 +54,17 @@ create table if not exists public.vocab_pending (
   created_at timestamptz not null default now()
 );
 
+-- ── 4. 今日队列快照（电脑生成，手机只读）────────────────────
+-- 手机端不跑 buildQueue（义项 / 辨析 / 笔记挖空 / 轮转那套几百行算法），只读电脑推上来的这一份。
+-- 电脑整天没开 ⇒ 没有当天的行 ⇒ 手机明确提示「电脑没开，暂无队列」，不瞎出题。
+create table if not exists public.vocab_queue (
+  uid        uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  day        date not null,
+  payload    jsonb not null,             -- { reading:[…], listening:[…], writing:[…], speaking:[…], built_at, device }
+  updated_at timestamptz not null default now(),
+  primary key (uid, day)
+);
+
 -- ── 索引 ────────────────────────────────────────────────────
 create index if not exists vocab_reviews_uid_ts  on public.vocab_reviews (uid, ts desc);
 create index if not exists vocab_cards_uid_due   on public.vocab_cards   (uid, due);
@@ -63,10 +74,12 @@ create index if not exists vocab_pending_open    on public.vocab_pending (uid, c
 alter table public.vocab_reviews enable row level security;
 alter table public.vocab_cards   enable row level security;
 alter table public.vocab_pending enable row level security;
+alter table public.vocab_queue   enable row level security;
 
 drop policy if exists own_reviews on public.vocab_reviews;
 drop policy if exists own_cards   on public.vocab_cards;
 drop policy if exists own_pending on public.vocab_pending;
+drop policy if exists own_queue   on public.vocab_queue;
 
 create policy own_reviews on public.vocab_reviews
   for all to authenticated using (auth.uid() = uid) with check (auth.uid() = uid);
@@ -77,12 +90,16 @@ create policy own_cards on public.vocab_cards
 create policy own_pending on public.vocab_pending
   for all to authenticated using (auth.uid() = uid) with check (auth.uid() = uid);
 
+create policy own_queue on public.vocab_queue
+  for all to authenticated using (auth.uid() = uid) with check (auth.uid() = uid);
 
--- ── 4. 表权限（RLS 决定行，GRANT 决定表，两者缺一不可）────────
+
+-- ── 5. 表权限（RLS 决定行，GRANT 决定表，两者缺一不可）────────
 grant usage on schema public to anon, authenticated;
 grant select, insert, update, delete on public.vocab_reviews to authenticated;
 grant select, insert, update, delete on public.vocab_cards   to authenticated;
 grant select, insert, update         on public.vocab_pending to authenticated;
+grant select, insert, update         on public.vocab_queue   to authenticated;
 grant usage, select on all sequences in schema public to authenticated;
 
 -- ── 顺手给你一个视图：每个能力今天练了多少 ────────────────

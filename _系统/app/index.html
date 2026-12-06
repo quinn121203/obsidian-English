@@ -93,6 +93,15 @@ footer code,.sheet code,.note code{background:var(--soft);color:var(--accent);pa
     卡片存 <code>custom.json</code>，进「阅读」新词最前。</p>
 </div></div>
 
+<div class="sheet" id="login"><div class="in">
+  <h2>手机远程模式</h2>
+  <input class="fill" id="lemail" type="email" placeholder="Supabase 账号邮箱" autocapitalize="off" spellcheck="false">
+  <input class="fill" id="lpass" type="password" placeholder="密码">
+  <button class="btn" id="lbtn">登录</button>
+  <p class="aside" style="margin:12px 0 0">只有第一次要点。token 存在这台手机上，过期自动续，不用反复登。<br>
+    这里读的是电脑推上来的今日队列；练完的评分进 <code>vocab_pending</code>，回家跑一次 <code>sync</code> 就合进词卡。</p>
+</div></div>
+
 <script>
 'use strict';
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -118,6 +127,52 @@ function toast(m) {
 const TK = new URLSearchParams(location.search).get('token') || '';
 const api = (u) => (TK ? u + (u.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(TK) : u);   // serve 设了令牌时，每个 /api 请求都带上
 const post = async (url, body) => (await (await fetch(api(url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json());
+
+// ── 远程模式：页面挂在 GitHub Pages（https）上时，直连 Supabase ──────────
+// 电脑上跑 serve 推队列快照 → 这张表；手机只读快照、只把评分写进 vocab_pending。
+// 这里只用 publishable key（本来就给前端用的），行级安全靠 RLS：一个登录用户只能碰自己那几行。
+const REMOTE = location.protocol === 'https:' || /[?&]remote=1/.test(location.search);   // ?remote=1 只是本地调远程模式用的开关
+const SB = { url: 'https://fwbxwlwenqxgicacbtar.supabase.co', key: 'sb_publishable_-41NutehliJSt2tNXjMnSA_vYX9yQme' };
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const auth0 = () => { try { return JSON.parse(localStorage.getItem('sb_auth') || 'null'); } catch { return null; } };
+const setAuth = (a) => localStorage.setItem('sb_auth', JSON.stringify(a));
+async function sbRefresh() {
+  const a = auth0(); if (!a || !a.refresh_token) throw new Error('need-login');
+  const r = await fetch(`${SB.url}/auth/v1/token?grant_type=refresh_token`, { method: 'POST', headers: { apikey: SB.key, 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: a.refresh_token }) });
+  if (!r.ok) throw new Error('need-login');
+  const j = await r.json(); setAuth({ ...a, access_token: j.access_token, refresh_token: j.refresh_token || a.refresh_token, exp: Date.now() + (j.expires_in || 3600) * 1000 });
+}
+async function sbFetch(path, init = {}, retried) {
+  let a = auth0(); if (!a) throw new Error('need-login');
+  if (a.exp && a.exp < Date.now() + 6e4) { await sbRefresh(); a = auth0(); }
+  const r = await fetch(SB.url + path, { ...init, headers: { apikey: SB.key, Authorization: `Bearer ${a.access_token}`, 'Content-Type': 'application/json', ...(init.headers || {}) } });
+  if (r.status === 401 && !retried) { await sbRefresh(); return sbFetch(path, init, true); }
+  const t = await r.text(), j = t ? JSON.parse(t) : null;
+  if (!r.ok) throw new Error((j && (j.message || j.hint || j.details)) || `HTTP ${r.status}`);
+  return j;
+}
+async function sbLogin(email, password) {
+  const r = await fetch(`${SB.url}/auth/v1/token?grant_type=password`, { method: 'POST', headers: { apikey: SB.key, 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error_description || j.msg || j.error || '登录失败');
+  setAuth({ access_token: j.access_token, refresh_token: j.refresh_token, exp: Date.now() + (j.expires_in || 3600) * 1000, email });
+  return true;
+}
+async function remoteQueue() {
+  const rows = await sbFetch(`/rest/v1/vocab_queue?day=eq.${today()}&select=payload&limit=1`);
+  if (!rows || !rows.length) throw new Error('no-snapshot');
+  return rows[0].payload || {};
+}
+const remoteReview = async (items) => {
+  await sbFetch('/rest/v1/vocab_pending', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(items.map((it) => ({ device: 'phone', payload: it }))) });
+  return { ok: true, n: items.length };
+};
+function needLogin() {
+  if (!REMOTE) return;
+  $('#login').classList.add('on');
+  $('#stage').innerHTML = '<div class="card"><div class="center"><p class="aside">手机第一次用要先登录一次，之后自动续期。</p></div></div>';
+  $('#hint').textContent = '远程模式 · 数据在 Supabase，评分回电脑自动合并';
+}
 const copy = (text) => navigator.clipboard.writeText(text).then(() => toast('已复制'), () => {
   const w = document.createElement('textarea'); w.value = text; document.body.appendChild(w); w.select(); document.execCommand('copy'); w.remove(); toast('已复制');
 });
@@ -125,11 +180,12 @@ const copy = (text) => navigator.clipboard.writeText(text).then(() => toast('已
 const pend = () => { try { return JSON.parse(localStorage.getItem(PEND) || '[]'); } catch { return []; } };
 const setPend = (a) => { localStorage.setItem(PEND, JSON.stringify(a)); paintPend(); };
 function paintPend() { const n = pend().length, b = $('#pend'); b.textContent = n ? `待传 ${n}` : '已同步'; b.classList.toggle('has', n > 0); $('#pnum').textContent = `${n} 条`; }
-async function save(rec) { try { if ((await post('/api/review', rec)).ok) return true; } catch { /* 断网 */ } setPend(pend().concat([rec])); return false; }
+async function save(rec) { try { const j = REMOTE ? await remoteReview([rec]) : await post('/api/review', rec); if (j && j.ok) return true; } catch (e) { if (e.message === 'need-login') { needLogin(); return false; } } setPend(pend().concat([rec])); return false; }
 async function flush() {
   const a = pend();
   if (!a.length) return toast('没有待传记录');
-  try { const j = await post('/api/review', { batch: a }); if (!j.ok) throw new Error(); setPend([]); toast(`补交 ${j.n} 条`); } catch { toast('还是连不上，等回到同一个 wifi'); }
+  try { const j = REMOTE ? await remoteReview(a) : await post('/api/review', { batch: a }); if (!j.ok) throw new Error(); setPend([]); toast(`补交 ${j.n} 条`); }
+  catch (e) { toast(e.message === 'need-login' ? '先登录' : REMOTE ? '还是连不上，等有网再点' : '还是连不上，等回到同一个 wifi'); }
   paintPend();
 }
 function exportPend() {
@@ -421,16 +477,21 @@ async function boot() {
   if (synth) synth.cancel();
   paintPend();
   if (pend().length) flush();
-  fetch(api('/api/gaps')).then((r) => r.json()).then((g) => { $('#gnum').textContent = `${g.total || 0} 个`; if (!S.net && g.net) $('#net').textContent = g.net; }).catch(() => {});
+  if (!REMOTE) fetch(api('/api/gaps')).then((r) => r.json()).then((g) => { $('#gnum').textContent = `${g.total || 0} 个`; if (!S.net && g.net) $('#net').textContent = g.net; }).catch(() => {});
   if (S.view === 'chat') return chatView();
   $('#stage').innerHTML = '<div class="card"><div class="center"><p class="aside">载入队列…</p></div></div>';
   try {
-    const j = await (await fetch(api(`/api/queue?ability=${encodeURIComponent(S.view)}`))).json();
+    const j = REMOTE ? { ok: true, queue: (await remoteQueue())[S.view] || [], done: 0, net: '' } : await (await fetch(api(`/api/queue?ability=${encodeURIComponent(S.view)}`))).json();
     if (!j.ok) throw new Error(j.error || '载入失败');
     Object.assign(S, { queue: j.queue || [], done: j.done || 0, i: 0, session: [], net: j.net || '' });
     if (S.net) $('#net').textContent = S.net;
     return S.queue.length ? render() : empty();
   } catch (e) {
+    if (REMOTE) {                                                                        // 手机远程：只有两种情况——没登录 / 电脑今天没推快照
+      if (e.message === 'need-login') return needLogin();
+      if (e.message === 'no-snapshot') return endScreen('今天还没有队列', '电脑今天没开过，所以没生成快照。<br>在电脑上跑一次执行器（或 <code>node vocab.js publish</code>），再点重试。', '重试', boot);
+      return endScreen('连不上 Supabase', `手机网络有问题，或项目的 API 暂时不可用。<br><span class="aside">${esc(e.message)}</span>`, '重试', boot);
+    }
     endScreen('连不上电脑', `${esc(e.message)}<br>确认电脑上执行器开着，且手机和电脑在同一个 wifi。`, '重试', boot);
     $('#hint').textContent = '手机地址见右上「···」';
   }
@@ -442,6 +503,15 @@ $('#openadd').addEventListener('click', openAdd); $('#adobtn').addEventListener(
 $('#ae').addEventListener('keydown', (e) => { if (e.key === 'Enter') doAdd(); });
 $('#copyNet').addEventListener('click', () => copy(api(S.net || '')).then(() => toast(TK ? '地址已复制（含令牌）' : '地址已复制')));
 $('#openset').addEventListener('click', () => $('#set').classList.add('on'));
+$('#lbtn').addEventListener('click', async () => {
+  const b = $('#lbtn'), em = $('#lemail').value.trim(), pw = $('#lpass').value;
+  if (!em || !pw) return toast('邮箱和密码都要填');
+  b.disabled = true; b.textContent = '登录中…';
+  try { await sbLogin(em, pw); $('#login').classList.remove('on'); $('#lpass').value = ''; toast('已登录'); boot(); }
+  catch (x) { toast('登录失败：' + x.message); }
+  finally { b.disabled = false; b.textContent = '登录'; }
+});
+$('#lpass').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#lbtn').click(); });
 $$('.sheet').forEach((s) => s.addEventListener('click', (e) => { if (e.target === s) s.classList.remove('on'); }));
 document.addEventListener('keydown', (e) => {
   if (/^(INPUT|TEXTAREA)$/.test(e.target.tagName || '') || S.view === 'chat') return;
@@ -451,6 +521,14 @@ document.addEventListener('keydown', (e) => {
   if (!S.answered) { if ($('.opt')) { e.preventDefault(); pick(n - 1); } }
   else { const b = $(`.rate[data-r="${rows()[n - 1][0]}"]`); if (b) b.click(); }
 });
+if (REMOTE) {                                                                  // 远程只有「读快照 + 写 pending」，加词/收录/造句要碰本地文件，这里就不给
+  document.body.classList.add('remote');
+  ['copyNet', 'openadd', 'exportbtn'].forEach((id) => { const el = $('#' + id); if (el) el.style.display = 'none'; });
+  const ct = $$('.tab').find((t) => t.dataset.a === 'chat'); if (ct) ct.style.display = 'none';
+  if (S.view === 'chat') { S.view = 'reading'; localStorage.setItem('vocab-view', 'reading'); }
+  $('#net').textContent = '手机直连 Supabase';
+  const a = $('#set .aside'); if (a) a.innerHTML = '远程模式：评分写进 Supabase 的 <code>vocab_pending</code>，回电脑跑一次 <code>sync</code> 自动合进词卡。<br>加词、收录、造句、缺口统计要在电脑上做。';
+}
 paintPend();
 boot();
 </script>

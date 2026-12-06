@@ -1,0 +1,44 @@
+name: pages
+
+# 手机远程模式的页面：把 _系统/app 原样发布成静态站。
+# 首次使用：仓库 Settings → Pages → Source 选「GitHub Actions」，之后每次 push 自动更新。
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '_系统/app/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 生成发布目录
+        run: |
+          mkdir -p _site
+          cp -r _系统/app/. _site/
+          touch _site/.nojekyll
+          ls -la _site
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - id: deployment
+        uses: actions/deploy-pages@v4

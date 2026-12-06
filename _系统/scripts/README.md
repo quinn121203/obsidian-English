@@ -1,12 +1,19 @@
 # scripts 说明（v18）
 
-`vocab.js` 是唯一入口，三个子命令。**都在 `英语/_系统/` 下执行**。`server.js` 只是给启动 bat 用的转发（3 行）。
+`vocab.js` 是唯一入口，五个子命令。**都在 `英语/_系统/` 下执行**。`server.js` 只是给启动 bat 用的转发（3 行）。
 
 ```bash
 node scripts/vocab.js mine     # 笔记 → 卡片（错题 / 写作例句 / 句型）
-node scripts/vocab.js serve    # 执行器：电脑 + 手机（同 wifi），启动时并入收件箱
+node scripts/vocab.js serve    # 执行器：电脑 + 手机（同 wifi），启动时并入收件箱、顺带发布队列快照
 node scripts/vocab.js speak    # 口语诊断 JSON → 词卡 / 缺口 / 台账
+node scripts/vocab.js sync     # 本地 ⇄ Supabase：日志上行 / 词卡索引 / 待合并下行 / 发布队列
+node scripts/vocab.js publish  # 只把今日四类队列打包成快照推上云（手机外网用）
 ```
+
+v18 → v19 的变化：**手机能脱离电脑练了**。`publish` 把当天四类队列打成一个 jsonb 快照写进 `vocab_queue` 表
+（`buildQueue` 那套义项 / 辨析 / 笔记挖空 / 轮转算法只在电脑上跑，手机不复刻）；手机打开 GitHub Pages 上的页面时
+自动进「远程模式」（`location.protocol === 'https:'`），读快照、把评分写进 `vocab_pending`，回家跑一次 `sync` 就合进词卡。
+`serve` 启动和 `sync` 末尾都会自动发布一次；电脑整天没开 ⇒ 手机明确提示「今天还没有队列」，不瞎出题。
 
 v17 → v18 的变化：**代码减半、行为不动**。`vocab.js` 773 → 495 行（有效代码 717 → 443），三处去重：① 日志扫描收成一个 `scanLogs()`（原来笔记卡 / 听力 / 义项各扫一遍）；② 词卡解析加了 mtime 缓存 `doc()`，2615 张卡不再每次排队重读；③ 模板填充收成一个 `fillTpl()`，`state` / `rebuild` / `store` 全部一行化；④ 目录名与错题字段挪到 `_系统/config.json` 的 `dirs` / `rules`（不改代码就能换 vault 结构）。自检 4134ms → 40ms（索引命中）/ 1550ms（强制重扫），四类队列、缺口、优化规则、8 类写操作与 v17 **逐字节一致**。
 v16 → v17 的变化：阅读多了两种卡 —— **义项卡**（词的每个义项单独测、单独排期，存在 `state.senses`）和**辨析卡**（`relCards()` 把词卡里的 `[[词]]（区别：…）` 变成挖空选词题，写进 `cards/rel.json`）；笔记卡改成**到期才出**，辨析卡每轮最多 3 张；选项打乱收成一个 `mix()`。

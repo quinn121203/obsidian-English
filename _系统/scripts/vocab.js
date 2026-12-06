@@ -433,6 +433,7 @@ async function cmdSync(o) {
   for (const row of pend) { const items = (row.payload && row.payload.batch) || (row.payload ? [row.payload] : []); try { for (const it of items) record(it); okIds.push(row.id); merged += items.length; } catch (e) { bad++; console.warn(`  ⚠ pending#${row.id} 合并失败：${e.message}`); } }
   if (okIds.length) await sb(c, `vocab_pending?id=in.(${okIds.join(',')})`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ merged_at: new Date().toISOString() }) });
   say(`  待合并 ↓ ${pend.length} 条 → 写回本地 ${merged} 次评分${bad ? `（失败 ${bad}）` : ''}`);
+  if (!o.noPublish) { try { await cmdPublish({ limit: o.limit, device }); } catch (e) { say(`  ⚠ 队列快照没发上去：${e.message}`); } }
   say('✓ 同步完成。md 只在合并 pending 时被追加，其它一律没动。');
   return { pushed: revs.length, cards: rows.length, pending: pend.length, merged };
 }
@@ -451,6 +452,7 @@ function cmdServe(o) {
   try { cmdMine({ quiet: true }); } catch (e) { console.warn(`  ⚠ 抽卡跳过：${e.message}`); }
   try { mergeInbox(); } catch (e) { console.warn(`  ⚠ 并入跳过：${e.message}`); }
   state();
+  if (!o.noPublish && has(CFG())) safe(() => cmdPublish({ limit }).then((r) => console.log(`  快照   ${r.cards} 张已上云（手机外网可练）`)).catch((e) => console.warn(`  ⚠ 队列快照没发上去：${e.message}`)), null);
   const send = (res, code, body, type = 'application/json; charset=utf-8') => { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' }); res.end(body); }, out = (res, code, obj) => send(res, code, JSON.stringify(obj));
   const bodyIn = (req, cb) => { let raw = ''; req.on('data', (c) => { raw += c; if (raw.length > 2e5) req.destroy(); }); req.on('end', () => cb(safe(() => JSON.parse(raw || '{}'), null))); };
   const guard = (fn) => (b, res) => { try { return out(res, 200, fn(b)); } catch (e) { return out(res, 400, { ok: false, error: e.message }); } };
@@ -487,11 +489,24 @@ function cmdServe(o) {
   });
 }
 
+/** publish：把今天四类队列打包成快照推上云。buildQueue 只在电脑上跑，手机读这份练。 */
+async function cmdPublish(o) {
+  const c = cfg(), d0 = day(), limit = Number(o.limit || 30), payload = {};
+  for (const k of KINDS) payload[k] = buildQueue(k, limit);
+  payload.built_at = new Date().toISOString(); payload.device = String(o.device || 'local');
+  const n = KINDS.reduce((a, k) => a + payload[k].length, 0), kb = (JSON.stringify(payload).length / 1024).toFixed(0);
+  const line = `${d0} · ${KINDS.map((k) => `${k} ${payload[k].length}`).join(' · ')}（共 ${n} 张 ${kb}KB）`;
+  if (o.dryRun) { console.log(`  dry-run ${line}`); return { dryRun: n }; }
+  await sb(c, 'vocab_queue?on_conflict=uid,day', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify([{ day: d0, payload }]) });
+  console.log(`  ✓ 队列快照已上云：${line}`);
+  return { day: d0, cards: n };
+}
+
 // ---------- 入口 ----------
-const CMDS = { mine: cmdMine, serve: cmdServe, speak: cmdSpeak, sync: cmdSync };
+const CMDS = { mine: cmdMine, serve: cmdServe, speak: cmdSpeak, sync: cmdSync, publish: cmdPublish };
 function main(argv) {
   const [cmd, ...rest] = argv;
-  if (!CMDS[cmd]) { console.log(['用法: node vocab.js <mine|serve|speak|sync>', '  mine                      错题 / 关系词 → 卡片', '  serve  --port 8787 --limit 30 --local --open', '  sync   --device 笔记本 --dry-run --fresh      本地 ⇄ Supabase（日志上行 / 待合并下行）', '  speak  --in 诊断.json  --date 2026-12-05'].join('\n')); process.exit(1); }
+  if (!CMDS[cmd]) { console.log(['用法: node vocab.js <mine|serve|speak|sync|publish>', '  mine                      错题 / 关系词 → 卡片', '  serve  --port 8787 --limit 30 --local --open --no-token', '  sync   --device 笔记本 --dry-run --fresh      本地 ⇄ Supabase（日志上行 / 待合并下行 / 顺带发布队列）', '  publish --limit 30 --dry-run                 只把今日队列快照推上云（手机外网练）', '  speak  --in 诊断.json  --date 2026-12-05'].join('\n')); process.exit(1); }
   const o = args(rest);
   if (o.vault) V = path.resolve(String(o.vault));
   const cf = safe(() => JSON.parse(read(d('_系统/config.json'))), {});
