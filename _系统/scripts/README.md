@@ -1,6 +1,6 @@
-# scripts 说明（v22）
+# scripts 说明（v23）
 
-`vocab.js` 是唯一入口，八个子命令；`corpus.js` 管真题语料，`shengyi.js` 管熟词生义识义卡。**都在 `英语/_系统/` 下执行**。`server.js` 只是给启动 bat 用的转发（3 行）。
+`vocab.js` 是唯一入口，八个子命令；`corpus.js` 管真题语料，`shengyi.js` 管熟词生义识义卡，`sents.js` 从有道拉例句。**都在 `英语/_系统/` 下执行**。`server.js` 只是给启动 bat 用的转发（3 行）。
 
 ```bash
 node scripts/vocab.js mine     # 笔记 → 卡片（错题 / 写作例句 / 句型）
@@ -11,6 +11,14 @@ node scripts/vocab.js publish  # 只把今日四类队列打包成快照推上�
 node scripts/vocab.js add      # 批量加词：--file 清单.json（term/zh/exams/priority/distractors/example）
 node scripts/vocab.js ex       # 只写主例句 + 译文：--file 例句.json（term/en/zh），不动释义/选项
 node scripts/vocab.js backup   # 快照 词汇/ + cards/ + logs/ → _系统/backup/（--keep 10 控制份数）
+```
+
+另外两个配套脚本：
+
+```bash
+node scripts/sents.js --n 60 --dry-run         # 有道拉例句 + 筛难度/义项 → _系统/tmp/（喂给 ex）
+node scripts/shengyi.js                        # 熟词生义 → 语境识义卡
+node scripts/corpus.js build                   # 真题 jsonl → 语料/真题/ + 真题-词卡.json
 ```
 
 v19 → v20 的变化：**例句能批量回填了**。`ex` 只碰 `**主例句**：` 与 `**例句译文**：` 两行，不重建选项、
@@ -299,6 +307,43 @@ node scripts/vocab.js ex --file 清单.json --dry-run
 
 带真题元数据时多写一节：字段加 `src`（出处）、`sheng`（生义）、`shu`（熟义）、`note`（记忆钩子）→ 在卡尾追加
 `## 熟词生义（真题）`，一行一条，重复跑不会写两遍。这批数据来自 `corpus.js` 生成的 `_系统/词表/真题-词卡.json`。
+
+## sents（从有道拉例句）
+
+```bash
+node scripts/sents.js --n 60 --dry-run        # 分层抽样 60 张（core 5 / exam 3 / scene 2 的比例），只出报告
+node scripts/sents.js --terms abandon,ability # 指定词
+node scripts/sents.js --file 清单.json        # 指定清单
+```
+
+产物在 `_系统/tmp/`：`sents-report.md`（人看）、`sents-pick.json`（直接喂 `ex`）、`yd-cache/`（原始候选缓存，重跑不重复请求）。
+
+**四个来源的质量差得很远**，权重按这个排：
+
+| 来源 | 字段 | 有译文 | 特点 |
+|---|---|---|---|
+| 柯林斯 | `collins.collins_entries[].entries.entry[].tran_entry[].exam_sents.sent[]` | ✓ | 词典编者写的整句，几乎无专名，最像词卡该有的样子。**优先用这个** |
+| 词典 | `blng_sents_part['sentence-pair']` | ✓ | 只有 3-4 条，偶尔有翻译腔（`supply-side structural reform`） |
+| 权威 | `auth_sents_part.sent` | ✗ | FORBES / UNESCO / CNN 摘句，**专名密度高、缺上下文**（`The Abstract Expressionist painter Clyfford Still numbered his canvases…`），只做兜底 |
+| 媒体 | `media_sents_part.sent[].eng` | ✗ | VOA 音频片段，句子在 `eng` 字段（不是 `foreign`），无译文 |
+
+**难度** = 句中除目标词外还含几个你词库里的词（0 / 1 / 2 / ≥3），与 `vocab-import` skill 里的定义一致。1-2 最佳，0 偏浅，≥3 偏难。
+
+**义项判断**（这是这套脚本唯一容易出偏差的地方，也最值钱）：
+
+1. 柯林斯每条例句都跟着一段英英释义，末尾有中文（`…it soaks it up or takes it in. 吸收 (液体、气体等)`）。取这段中文跟卡片 `**核心义**` 的**首段**（`/` 之前）做 2-gram 比对，重合度高说明这条例句用的就是主义项。
+2. 只靠 2-gram 不够：中文近义词常常零交集（`转向` vs `转换`），所以 `sm=0` 只轻罚 -12，让来源/长度/专名主导排序。
+3. 再加一道**词性**闸：`ec.word[0].trs` 每个元素是一段「词性. 释义」，用**单字重合**（中文义项的词根是单字）判断卡片首段属于哪个词性；例句的柯林斯 `pos`（`V-T` / `N-COUNT` / `ADJ`）对不上就 -26。词典/权威源没有 `pos`，用上下文兜底：目标词前是冠词或形容词（`a` / `the` / `-less` / `-ous` / `-ive`）就判名词。
+   > `switch` 就是这么修对的：卡首义是「转换，改变」(v.)，原先选到 `He flicked a switch`（名词·开关），加上词性闸后换成 `will switch over to digital television`。
+
+**已知天花板：卡的义项排序错了，脚本救不了。** 有些卡把次要义项排在 `/` 前面（`component: 组成的 / 组成部分`、`defect: 变节 / 缺陷`），因为 `add` 是按有道词性顺序拼接的，不是按考频。这类卡要么改首段，要么例句就会跟着错义项走。`sents.js` 会在报告里标 `⚠疑偏差`。
+
+跑完看报告，确认没问题再喂 `ex`：
+
+```bash
+node scripts/vocab.js ex --file _系统/tmp/sents-pick.json --dry-run
+node scripts/vocab.js ex --file _系统/tmp/sents-pick.json
+```
 
 ## corpus（真题语料）
 
