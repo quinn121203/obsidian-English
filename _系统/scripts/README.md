@@ -1,6 +1,6 @@
-# scripts 说明（v23）
+# scripts 说明（v24）
 
-`vocab.js` 是唯一入口，八个子命令；`corpus.js` 管真题语料，`shengyi.js` 管熟词生义识义卡，`sents.js` 从有道拉例句。**都在 `英语/_系统/` 下执行**。`server.js` 只是给启动 bat 用的转发（3 行）。
+`vocab.js` 是唯一入口，八个子命令；`corpus.js` 管真题语料，`shengyi.js` 管熟词生义识义卡，`sents.js` 从有道拉例句，`senses.js` 建义项表并出义项题。**都在 `英语/_系统/` 下执行**。`server.js` 只是给启动 bat 用的转发（3 行）。
 
 ```bash
 node scripts/vocab.js mine     # 笔记 → 卡片（错题 / 写作例句 / 句型）
@@ -13,10 +13,11 @@ node scripts/vocab.js ex       # 只写主例句 + 译文：--file 例句.json�
 node scripts/vocab.js backup   # 快照 词汇/ + cards/ + logs/ → _系统/backup/（--keep 10 控制份数）
 ```
 
-另外两个配套脚本：
+另外几个配套脚本：
 
 ```bash
 node scripts/sents.js --n 60 --dry-run         # 有道拉例句 + 筛难度/义项 → _系统/tmp/（喂给 ex）
+node scripts/senses.js --n 20 --emit           # 义项表 → 一义项一题（--all 全量）→ cards/senses.json
 node scripts/shengyi.js                        # 熟词生义 → 语境识义卡
 node scripts/corpus.js build                   # 真题 jsonl → 语料/真题/ + 真题-词卡.json
 ```
@@ -338,12 +339,48 @@ node scripts/sents.js --file 清单.json        # 指定清单
 
 **已知天花板：卡的义项排序错了，脚本救不了。** 有些卡把次要义项排在 `/` 前面（`component: 组成的 / 组成部分`、`defect: 变节 / 缺陷`），因为 `add` 是按有道词性顺序拼接的，不是按考频。这类卡要么改首段，要么例句就会跟着错义项走。`sents.js` 会在报告里标 `⚠疑偏差`。
 
+> 这个天花板已经被 `senses.js` 绕过了：它不再看卡片的 `**核心义**`，直接用柯林斯每句自带的 `senseZh` 定义项（见下文「senses」一节）。`sents.js` 的角色退到「给词卡补一句主例句」。
+
 跑完看报告，确认没问题再喂 `ex`：
 
 ```bash
 node scripts/vocab.js ex --file _系统/tmp/sents-pick.json --dry-run
 node scripts/vocab.js ex --file _系统/tmp/sents-pick.json
 ```
+
+## senses（义项表 · 一义一句一题）
+
+```bash
+node scripts/senses.js --n 20 --emit      # 抽样 20 词看效果，写 cards/senses.json
+node scripts/senses.js --terms account    # 指定词
+node scripts/senses.js --all --emit       # 全量（3038 词，首次约 30-40 分钟，之后走缓存）
+```
+
+产物：`_系统/tmp/senses-report.md`（人看）、`_系统/tmp/senses-table.json`（平铺义项）、`_系统/app/cards/senses.json`（题目）。
+
+**为什么要有这一步**：`vocab.js` 里本来就有「按义项出题」的机制（`sensesOf` 拆核心义、`senseCard` 按义项出、`state.senses` 按 `s-词-序号` 分进度），但它是从卡片那行 `**核心义**` 字符串反拆的，而那一行是 `add` 按有道词性顺序拼接的产物 —— `account` 的核心义是「说明原因；占 / 记述；解释；账目」，**最常用的「账户」根本不在里面**。义项集合本身不可靠，按它拆出来的题就没意义。
+
+**正确的数据源是柯林斯例句自带的两样东西**：`senseZh`（这句用的是哪个义项）和 `pos`（`N-COUNT` / `V-T` / `ADJ`）。
+
+```
+账户    Some banks make it difficult to open an account.
+客户    All three Internet agencies boast they've won major accounts.
+报道    He gave a detailed account of what happened on the fateful night.
+```
+
+所以义项表不需要匹配算法：**一句一个义项，自带语境、译文、词性，柯林斯给的顺序就是常用度**。
+
+**四条处理规则**（都是踩过坑定下来的）：
+
+1. **只取 `N-/V-/ADJ-/ADV-` 的词义**，`PHRASE`（`on no account` / `by all accounts`）不进词义题，报告里单列，将来做搭配用。
+2. **义项合并：去标点后完全相同，或一方是另一方的子串**。`front` 的「前面 / 前面的」、`appeal` 的「吸引力 / 有吸引力」合成一张；`active` 的「好动的 / 积极主动的」**不合并**（只共享「动的」两个字，是两个意思，合了就把义项吃掉了）。
+   > 早先按「共享一个双字就合并」，`好动的` 把 `积极主动的` 吞了 —— 合并规则宁可保守，误合并比不合并糟。
+3. **只有 1 个义项的词不出义项题**。没有「义项之间选哪个」这回事，题目会退化成「这词什么意思 + 3 个语义无关的干扰项」（`abundant` 配「阴冷多雨的」），比原来的卡还差。这类词继续走 `custom.json` 的普通卡。
+4. **选项优先用这个词自己的其他义项**（最多 2 个），不足才拿别的词同词性的补，且长度差 ≤3。这样 `court` 是「法庭 / 球场 / 王宫 / 讨好」，考生必须靠语境判断 —— 这才是义项题该有的样子。
+
+**和 `shengyi.js` 的关系**：`shengyi` 是星火真题那 153 个词的人工标注（生义 / 熟义 / 出处），质量最高，**优先**；`senses` 覆盖剩下的词，自动生成。两者按 `term` 去重，同一个词不会出两道识义题。
+
+**已知限制**：字面完全不重合但同义的义项抓不住 —— `advantage` 的「优势 / 有利条件」会同时出现，两个都对。这类只能靠练习中暴露后手工修。义项题的天花板是柯林斯的义项标注质量，`fix`（书上没配句）这类词直接跳过。
 
 ## corpus（真题语料）
 

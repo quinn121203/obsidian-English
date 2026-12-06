@@ -257,8 +257,11 @@ function coreOf(term) {
   return m ? String(m[1]).split('/')[0].trim() : '';
 }
 
+/* ---------- 供 senses.js 复用 ---------- */
+module.exports = { fetchYoudao, score, senseMatch, bigrams, posClass, posOfEc, mainPos, guessPos, difficulty, part, coreOf, terms, CACHE, TMP, DIR };
+
 /* ---------- 主流程 ---------- */
-(async () => {
+if (require.main === module) (async () => {
   const N = Number(arg('n', 60));
   let list = [];
   if (arg('terms')) list = String(arg('terms')).split(',').map((x) => x.trim()).filter(Boolean);
