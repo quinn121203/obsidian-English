@@ -364,7 +364,7 @@ function cmdEx(o) {
     if (!ex && !sense) { bad.push(`${term}：既没有句子也没有生义`); continue; }
     const file = WF(term);
     if (!has(file)) { bad.push(`${term}：没有这张卡`); continue; }
-    if (o.dryRun) { ok++; if (sense) secN++; continue; }
+    if (o.dryRun) { const cur = field(read(file), '主例句'); if (ex && (!cur || o.force)) ok++; else if (ex) skip++; if (sense) secN++; continue; }
     const text = read(file), cur = field(text, '主例句');
     if (ex && (!cur || o.force)) { put(file, setMain(text, ex, zh)); ok++; } else if (ex) skip++;
     if (sense && sec(file, '熟词生义（真题）', senseLine(b))) secN++;
