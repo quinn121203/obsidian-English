@@ -115,7 +115,7 @@ _系统/
   sql/schema.sql        Supabase 建表
 ```
 
-vault 里的笔记结构是自由的，只要 `词汇/词卡/` 放词卡就行 —— 目录名在 `vocab.js` 第 8 行的 `SUB` 常量里改。
+vault 里的笔记结构是自由的，只要 `词汇/词卡/` 放词卡就行 —— 目录名在 `vocab.js` 开头的 `SUB` 常量里改（也能用 `_系统/config.json` 的 `dirs` 覆盖，不改代码）。
 
 ## 已知边界
 
