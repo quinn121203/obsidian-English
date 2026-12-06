@@ -33,3 +33,6 @@ _系统/scripts/data/
 
 # 我误用 UserKnownHostsFile=NUL 时在 Windows 上生成了保留名文件
 NUL
+
+# 一次性运维脚本，含明文密码，永不入库
+_系统/sql/fix-user.sql

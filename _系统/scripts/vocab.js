@@ -601,12 +601,19 @@ function cfg() {
   if (miss.length) throw new Error(`config.json 缺 ${miss.join(' / ')}`);
   return c;
 }
+/** 手机会断网、跨境线路会抖：一次 fetch 失败就整轮同步失败太脆，退避重试 3 次 */
+async function req(url, init, n = 3) {
+  for (let i = 0; ; i++) {
+    try { return await fetch(url, init); }
+    catch (e) { if (i >= n - 1) throw e; await new Promise((r) => setTimeout(r, 700 * (i + 1))); }
+  }
+}
 async function token(c, force) {
   let t = null; try { t = JSON.parse(read(TOK())); } catch { /* 没有 */ }
   if (!force && t && t.access_token && t.exp > Date.now() + 6e4) return t.access_token;
   const base = c.url.replace(/\/$/, '');
   let r;
-  try { r = await fetch(`${base}/auth/v1/token?grant_type=password`, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: c.anonKey }, body: JSON.stringify({ email: c.email, password: c.password }) }); }
+  try { r = await req(`${base}/auth/v1/token?grant_type=password`, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: c.anonKey }, body: JSON.stringify({ email: c.email, password: c.password }) }); }
   catch (e) { throw new Error(`连不上 ${base}（URL 拼错 / 项目暂停 / 网络不通）：${e.message}`); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(`登录失败(${r.status})：${j.error_description || j.msg || j.error || '检查邮箱密码，以及后台 Auth 是否开了 Email 登录'}`);
@@ -614,7 +621,7 @@ async function token(c, force) {
   return j.access_token;
 }
 async function sb(c, p, init = {}, retried) {
-  const t = await token(c), r = await fetch(`${c.url.replace(/\/$/, '')}/rest/v1/${p}`, Object.assign({}, init, { headers: Object.assign({ apikey: c.anonKey, Authorization: `Bearer ${t}`, 'Content-Type': 'application/json' }, init.headers || {}) }));
+  const t = await token(c), r = await req(`${c.url.replace(/\/$/, '')}/rest/v1/${p}`, Object.assign({}, init, { headers: Object.assign({ apikey: c.anonKey, Authorization: `Bearer ${t}`, 'Content-Type': 'application/json' }, init.headers || {}) }));
   const txt = await r.text();
   let j = null; try { j = txt ? JSON.parse(txt) : null; } catch { j = txt; }
   if (r.status === 401 && !retried) { await token(c, true); return sb(c, p, init, true); }     // token 过期就换一张再来一次
