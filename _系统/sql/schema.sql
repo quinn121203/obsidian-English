@@ -77,7 +77,17 @@ create policy own_cards on public.vocab_cards
 create policy own_pending on public.vocab_pending
   for all to authenticated using (auth.uid() = uid) with check (auth.uid() = uid);
 
+
+-- ── 4. 表权限（RLS 决定行，GRANT 决定表，两者缺一不可）────────
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on public.vocab_reviews to authenticated;
+grant select, insert, update, delete on public.vocab_cards   to authenticated;
+grant select, insert, update         on public.vocab_pending to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
+
 -- ── 顺手给你一个视图：每个能力今天练了多少 ────────────────
+grant select on public.vocab_today to authenticated;
+
 create or replace view public.vocab_today with (security_invoker = true) as
   select uid, ability, count(*) as n, max(ts) as last_at
   from public.vocab_reviews

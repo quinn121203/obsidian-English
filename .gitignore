@@ -30,3 +30,6 @@ _系统/scripts/data/
 
 # 顶层私人笔记
 00 *.md
+
+# 我误用 UserKnownHostsFile=NUL 时在 Windows 上生成了保留名文件
+NUL

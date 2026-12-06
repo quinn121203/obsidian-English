@@ -1,12 +1,10 @@
 -- ═══════════════════════════════════════════════════════════════
---  vocab.js · Supabase schema
---  两种应用方式，任选其一：
---    a) Supabase 的 GitHub 集成指向本仓库 → 推上来自动执行
---    b) 手动：控制台 → SQL Editor → 整段粘贴 → Run
+--  时清 · 英语词汇系统 · Supabase schema
+--  在 Supabase 控制台 → SQL Editor 里整段粘贴执行一次即可。
 --
 --  设计铁律：md 文件是唯一真源，这里三张表全是「可重建」或「只追加」的。
 --    1. vocab_reviews  只追加的复习日志（多设备同步的同步单位）
---    2. vocab_cards    词卡索引（从词卡 md 派生，删了能重建）
+--    2. vocab_cards    词卡索引（从 2615 个 md 派生，删了能重建）
 --    3. vocab_pending  手机在外网练完，先丢这儿，回家由执行器拉走合并
 --  任何一张表被清空，都不会丢一条你手写的笔记。
 -- ═══════════════════════════════════════════════════════════════
@@ -79,7 +77,17 @@ create policy own_cards on public.vocab_cards
 create policy own_pending on public.vocab_pending
   for all to authenticated using (auth.uid() = uid) with check (auth.uid() = uid);
 
+
+-- ── 4. 表权限（RLS 决定行，GRANT 决定表，两者缺一不可）────────
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on public.vocab_reviews to authenticated;
+grant select, insert, update, delete on public.vocab_cards   to authenticated;
+grant select, insert, update         on public.vocab_pending to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
+
 -- ── 顺手给你一个视图：每个能力今天练了多少 ────────────────
+grant select on public.vocab_today to authenticated;
+
 create or replace view public.vocab_today with (security_invoker = true) as
   select uid, ability, count(*) as n, max(ts) as last_at
   from public.vocab_reviews
