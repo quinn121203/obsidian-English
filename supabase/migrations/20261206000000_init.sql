@@ -80,7 +80,7 @@ create policy own_pending on public.vocab_pending
   for all to authenticated using (auth.uid() = uid) with check (auth.uid() = uid);
 
 -- ── 顺手给你一个视图：每个能力今天练了多少 ────────────────
-create or replace view public.vocab_today as
+create or replace view public.vocab_today with (security_invoker = true) as
   select uid, ability, count(*) as n, max(ts) as last_at
   from public.vocab_reviews
   where ts >= date_trunc('day', now())
