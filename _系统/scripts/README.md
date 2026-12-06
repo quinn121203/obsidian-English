@@ -1,6 +1,6 @@
-# scripts 说明（v20）
+# scripts 说明（v21）
 
-`vocab.js` 是唯一入口，八个子命令。**都在 `英语/_系统/` 下执行**。`server.js` 只是给启动 bat 用的转发（3 行）。
+`vocab.js` 是唯一入口，八个子命令；`corpus.js` 专管真题语料。**都在 `英语/_系统/` 下执行**。`server.js` 只是给启动 bat 用的转发（3 行）。
 
 ```bash
 node scripts/vocab.js mine     # 笔记 → 卡片（错题 / 写作例句 / 句型）
@@ -269,6 +269,19 @@ node scripts/vocab.js ex --file 清单.json --dry-run
 清单是 `[{"term":"basic","en":"The basic unit of society is the family.","zh":"社会的基本单位是家庭。"}]`。
 只动两行：`**主例句**：`、`**例句译文**：`（没有译文行就插在主例句下一行）。**不碰**释义、选项、考纲、干扰项。
 跑完会打印「有主例句 X / 总卡数」，这就是主例句覆盖率。`ex` 不做删除 —— 想撤掉某张卡的例句要手改 md。
+
+带真题元数据时多写一节：字段加 `src`（出处）、`sheng`（生义）、`shu`（熟义）、`note`（记忆钩子）→ 在卡尾追加
+`## 熟词生义（真题）`，一行一条，重复跑不会写两遍。这批数据来自 `corpus.js` 生成的 `_系统/词表/真题-词卡.json`。
+
+## corpus（真题语料）
+
+```bash
+node scripts/corpus.js build          # _系统/词表/真题/*.jsonl → 语料/真题/星火熟词生义.md + 真题-词卡.json
+node scripts/corpus.js page p33       # 只看某一页抄了什么
+```
+
+每行 jsonl = `{w, src, en, sheng, shu, note}`。`build` 会顺带体检：无例句 / 无熟义 / 例句里找不到目标词 / 库里还没这张卡，
+四类都列出来。题源是星火《熟词生义》真题精讲 p33-48（16 个印刷页，158 条 153 词，句长中位 20 词）。
 
 ## backup（快照）
 

@@ -349,24 +349,25 @@ const setMain = (t, ex, zh) => {
   if (!zh) return out;
   return /\*\*例句译文\*\*[：:]/.test(out) ? out.replace(/(\*\*例句译文\*\*[：:])[^\n]*/, (_m, a) => `${a}${zh}`) : out.replace(/(\*\*主例句\*\*[：:][^\n]*\n)/, (_m, a) => `${a}**例句译文**：${zh}\n`);
 };
-/** ex：只写主例句 + 译文。不动释义 / 选项 / 考纲 / 干扰项（那些归 add）。JSON=[{term,en,zh}] */
+/** ex：只写主例句 + 译文（可选带真题出处/生义/熟义 → 追加「熟词生义」小节）。不动释义 / 选项 / 考纲 / 干扰项 */
+const senseLine = (b) => [`- ${one(b.src) || '出处未标'}｜生：${one(b.sheng)}${one(b.shu) ? `｜熟：${one(b.shu)}` : ''}${one(b.note) ? `｜记：${one(b.note)}` : ''}`];
 function cmdEx(o) {
   if (!o.file) throw new Error('用法：ex --file 例句.json [--dry-run] [--force]');
   const rows = JSON.parse(read(path.resolve(String(o.file))));
   if (!Array.isArray(rows)) throw new Error('清单必须是 JSON 数组');
-  let ok = 0, skip = 0; const bad = [];
+  let ok = 0, skip = 0, secN = 0; const bad = [];
   for (const b of rows) {
-    const term = safeTerm(b.term), ex = one(b.en || b.example), zh = one(b.zh);
+    const term = safeTerm(b.term), ex = one(b.en || b.example), zh = one(b.zh), sense = one(b.sheng);
     if (!term) { bad.push(`${b.term || '?'}：词不合法`); continue; }
-    if (!ex) { bad.push(`${term}：缺句子`); continue; }
+    if (!ex && !sense) { bad.push(`${term}：既没有句子也没有生义`); continue; }
     const file = WF(term);
     if (!has(file)) { bad.push(`${term}：没有这张卡`); continue; }
+    if (o.dryRun) { ok++; if (sense) secN++; continue; }
     const text = read(file), cur = field(text, '主例句');
-    if (cur && !o.force) { skip++; continue; }
-    if (!o.dryRun) put(file, setMain(text, ex, zh));
-    ok++;
+    if (ex && (!cur || o.force)) { put(file, setMain(text, ex, zh)); ok++; } else if (ex) skip++;
+    if (sense && sec(file, '熟词生义（真题）', senseLine(b))) secN++;
   }
-  console.log(`${o.dryRun ? '[dry-run] 将写入' : '写入例句'} ${ok} · 已有例句跳过 ${skip} · 失败 ${bad.length}`);
+  console.log(`${o.dryRun ? '[dry-run] 将写入' : '写入例句'} ${ok} · 已有例句跳过 ${skip} · 熟词生义小节 ${secN} 条 · 失败 ${bad.length}`);
   if (bad.length) console.log(`失败明细：\n  ${bad.slice(0, 20).join('\n  ')}${bad.length > 20 ? `\n  …还有 ${bad.length - 20} 条` : ''}`);
   console.log(`当前 有主例句 ${cardScan().paths.filter((p) => field(read(p), '主例句')).length} / ${cardScan().n}`);
   return ok;
