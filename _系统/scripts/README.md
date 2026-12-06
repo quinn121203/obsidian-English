@@ -1,6 +1,6 @@
-# scripts 说明（v18）
+# scripts 说明（v19）
 
-`vocab.js` 是唯一入口，五个子命令。**都在 `英语/_系统/` 下执行**。`server.js` 只是给启动 bat 用的转发（3 行）。
+`vocab.js` 是唯一入口，七个子命令。**都在 `英语/_系统/` 下执行**。`server.js` 只是给启动 bat 用的转发（3 行）。
 
 ```bash
 node scripts/vocab.js mine     # 笔记 → 卡片（错题 / 写作例句 / 句型）
@@ -8,6 +8,8 @@ node scripts/vocab.js serve    # 执行器：电脑 + 手机（同 wifi），启
 node scripts/vocab.js speak    # 口语诊断 JSON → 词卡 / 缺口 / 台账
 node scripts/vocab.js sync     # 本地 ⇄ Supabase：日志上行 / 词卡索引 / 待合并下行 / 发布队列
 node scripts/vocab.js publish  # 只把今日四类队列打包成快照推上云（手机外网用）
+node scripts/vocab.js add      # 批量加词：--file 清单.json（term/zh/exams/priority/distractors/example）
+node scripts/vocab.js backup   # 快照 词汇/ + cards/ + logs/ → _系统/backup/（--keep 10 控制份数）
 ```
 
 v18 → v19 的变化：**手机能脱离电脑练了**。`publish` 把当天四类队列打成一个 jsonb 快照写进 `vocab_queue` 表
@@ -200,16 +202,52 @@ cat diag.json | node scripts/vocab.js speak
 
 落点：`词汇/词卡/<en>.md`（没有就按模板建）、同卡 `## 口语卡壳（自动追加）`、`词汇/缺口/<en>-缺口.md`、`app/cards/speaking.json`、`logs/speaking-YYYY-MM.jsonl`。
 
-## 加词（没有命令）
+## 加词：`add` 批量 / 执行器单个
 
-执行器里点「··· → 加一个词」或对话页的「加词」，填英文词 + 中文释义 + 例句：
+**批量**（词表导入走这条，不起服务、不碰 HTTP）：
+
+```bash
+node scripts/vocab.js add --file 清单.json --dry-run     # 先看会入几个、几个缺释义 / 缺干扰项
+node scripts/vocab.js add --file 清单.json               # 只补新词，已存在的跳过
+node scripts/vocab.js add --file 清单.json --update      # 覆盖干扰项 / 考纲，但不动手写释义
+```
+
+清单是 JSON 数组，每条：
+
+```json
+{ "term": "effect", "zh": "影响，效果，作用", "exams": ["cet4", "ielts"],
+  "priority": "core", "distractors": ["临时的，暂时的", "详尽的，周密的", "可选的，非强制的"],
+  "example": "Her words had a magical effect on us." }
+```
+
+- `exams` 收数组或 `"toefl, gre"`，只认 `gaokao/cet4/cet6/ielts/toefl/gre/tem4/tem8`
+- `distractors` 必须 3 个同词性错项；缺的时候会退化成 `poolZh()` 随机抓，命令末尾会报「缺干扰项 N」
+- `--update` 不会覆盖 `**核心义**`（防止词典简义盖掉你手写的多义项），要改释义加 `forceZh: true`
+- 卡在但 `state.json` 里缺词的，会自动补回 state —— 这是「卡建了却永远不出题」的隐形坑
+
+**单个**：执行器里点「··· → 加一个词」或对话页的「加词」，走 `POST /api/add`，字段同上（JSON body）。
+
+两者落点一致：
 
 - 新建 `词汇/词卡/<词>.md`（按 `_系统/templates/word.md` 的**空值行**填，不是 `{{}}` 占位符）
-- 卡片写进 `_系统/app/cards/custom.json`（单独一个文件，重抽 core 卡不会覆盖），干扰项从同能力的卡里取 3 个释义
+- 卡片写进 `_系统/app/cards/custom.json`（单独一个文件，重抽 core 卡不会覆盖）
 - **自动双链**：例句里出现的、库里已有的词，写进新卡的 `## 关系网络（自动建立）`，同时给旧词卡补一条「反向关联」
 - `state.json` 补一行，加完就在「阅读」的新词最前面；例句留空就 `sampleFor()` 从你自己的卡片里捞一句
 - 释义取「你填的 → 词卡已有的 `核心义`」，**两个都空就报错、不建卡**：v16 之前这种情况会把选项退化成「英文词 + 中文干扰项」，那张卡永远做不对
-- 卡片带 `zh`（答完显示释义）和 `links`（答完显示「联系」）；干扰项 `poolZh()` 先取同能力的卡，不够再抽词卡核心义，**只放中文**，长释义截到第一个分号前
+- 干扰项 `poolZh()` 先取同能力的卡，不够再抽词卡核心义，**只放中文**，长释义截到第一个分号前
+
+## 新词限流（`rules.newCap`）
+
+`buildQueue` 里 `b.new` 会截到 `config.json` 的 `rules.newCap`（默认 20）。批量加 300 个词，一轮只上 20 个新的，其余排队等后面几天。**副作用**：到期复习不够时队列会变短（20 新 + 8 复习 = 28 张），不是 bug。想多练就调大 `newCap`。
+
+## backup（快照）
+
+```bash
+node scripts/vocab.js backup            # → _系统/backup/vocab-2026-12-06-2301/（保留最近 10 份）
+node scripts/vocab.js backup --keep 3
+```
+
+`词汇/`、`app/cards/`、`logs/` 都在 `.gitignore` 里，**词卡没有版本控制**，批量改之前必须先跑一次。回滚就是把备份里的 `词卡/ cards/ logs/` 复制回原位。目录里有 `MANIFEST.json` 记录卡片数、custom 条数、state 词数。
 
 ## 收件箱（没有命令）
 

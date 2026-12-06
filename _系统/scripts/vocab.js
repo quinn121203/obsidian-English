@@ -16,7 +16,7 @@ const args = (argv) => { const o = { _: [] }; for (let i = 0; i < argv.length; i
 
 // ---------- 配置：目录名 / 错题字段都能换 ----------
 const SUB = { word: '词汇/词卡', gap: '词汇/缺口', log: '_系统/logs', tpl: '_系统/templates', app: '_系统/app', cards: '_系统/app/cards', inbox: '_系统/inbox', wr: '写作', sp: '口语' };
-const R = { qid: 'Q\\d+', stem: '题目', right: '正确答案', raw: '原文', mine: '我的答案', why: '错因' };
+const R = { qid: 'Q\\d+', stem: '题目', right: '正确答案', raw: '原文', mine: '我的答案', why: '错因', newCap: 20 };
 const KINDS = ['reading', 'listening', 'writing', 'speaking'], RATES = ['again', 'hard', 'good', 'easy'], MASK = '____';
 const LVL = { again: 0, hard: 1, good: 2, easy: 3 }, STEP = { again: [1], hard: [2], good: [1, 3, 7, 15], easy: [2, 5, 12, 25] };
 const ORDER = ['term', 'exams', 'priority', 'cluster', 'level', 'streak', 'due', 'last', 'source', 'my_example', 'my_note'], SEG = { note: 'notes', drill: 'notes', reuse: 'notes', sense: 'senses' };
@@ -202,6 +202,7 @@ function buildQueue(ability, limit) {
     b.note.sort((x, y) => (x.due || '0').localeCompare(y.due || '0')); b.gap.sort((x, y) => x.streak - y.streak);
     b.due.sort((x, y) => (x.due || '').localeCompare(y.due || '') || x.level - y.level);
     b.new.sort((x, y) => (x.c.custom ? 0 : 1) - (y.c.custom ? 0 : 1) || byK(x.key, y.key));
+    const cap = Number(R.newCap || 0); if (cap > 0) b.new = b.new.slice(0, cap);   // 每日新词上限：批量加词不再一次灌爆队列
   }
   const order = ability === 'writing' ? ['reuse', 'new'] : ['note', 'due', 'gap', 'new', 'note', 'due', 'new'], out = [], seen = new Set();
   let last = '';
@@ -255,7 +256,9 @@ const SAFE = /[\\/:*?"<>|\[\]#^]/, safeTerm = (t) => { const s = one(t); return 
 const linkTargets = (term, ex) => { const known = new Set(state(false).words.map((w) => w[0])), out = []; for (const w of String(ex).toLowerCase().match(/[a-z][a-z'-]{2,}/g) || []) if (w !== term.toLowerCase() && known.has(w) && !out.includes(w)) out.push(w); return out.slice(0, 5); };   // 例句里出现的、库里已有的词 = 天然的联系
 /** 模板是「空值行」，不是 {{ }} 占位符：frontmatter 按 key 换，正文按正则换，最后剩的 {{term}} 换成词本身 */
 const fillTpl = (tpl, fm, lines, term) => tpl.split(/\r?\n/).map((l) => { const k = /^([a-z_]+):/.exec(l); if (k && fm[k[1]]) return fm[k[1]]; const hit = lines.find(([re]) => re.test(l)); return hit ? hit[1] : l; }).join('\n').split('{{term}}').join(term || '');
-const blankNote = (tpl, term, zh, ex) => fillTpl(tpl, { term: `term: ${yamlVal(term)}`, priority: 'priority: scene', source: 'source: 手动加词', my_example: `my_example: ${yamlVal(ex)}` }, [[/^\*\*核心义\*\*[：:]/, `**核心义**：${zh}`], [/^\*\*主例句\*\*[：:]/, `**主例句**：${ex}`]], term);
+const blankNote = (tpl, term, zh, ex, fm = {}) => fillTpl(tpl, Object.assign({ term: `term: ${yamlVal(term)}`, priority: `priority: ${fm.priority || 'core'}`, source: `source: ${fm.source || '手动加词'}`, my_example: `my_example: ${yamlVal(ex)}` }, fm.exams ? { exams: `exams: ${fm.exams}` } : {}, fm.cluster ? { cluster: `cluster: ${fm.cluster}` } : {}), [[/^\*\*核心义\*\*[：:]/, `**核心义**：${zh}`], [/^\*\*主例句\*\*[：:]/, `**主例句**：${ex}`]], term);
+/** 考纲：数组 / 逗号串 / 空格串都收，只留已知标签 */
+const KNOWN_EXAMS = ['gaokao', 'cet4', 'cet6', 'ielts', 'toefl', 'gre', 'tem4', 'tem8'], normExams = (v) => [...new Set((Array.isArray(v) ? v : String(v == null ? '' : v).split(/[\s,，、]+/)).map((x) => one(x).toLowerCase()).filter((x) => KNOWN_EXAMS.includes(x)))];
 const short = (zh) => String(zh || '').split(/[；;（(/]/)[0].trim().slice(0, 14) || String(zh || '').slice(0, 14);   // 选项里只放中文，别把整行释义塞进按钮
 function poolZh(ability, zh, n, term) {
   const seen = new Set([zh, short(zh), ...(term ? sensesOf(term) : [])]), out = [], take = (v) => { const s = short(v); if (s && !seen.has(s) && out.length < n) { seen.add(s); out.push(s); } };
@@ -270,15 +273,66 @@ function addWord(b) {
   if (!term) throw new Error('词不合法（不能带 / \\ : * ? " < > | # ^）');
   const zh = one(b.zh) || doc(term).zh, ex = one(b.example) || sampleOf(term), ability = KINDS.includes(String(b.ability)) ? b.ability : 'reading', file = WF(term);
   if (!zh) throw new Error('缺中文释义：加词时填一个，或先把词卡的 **核心义** 写上');
-  if (!has(file)) { const tplFile = d(SUB.tpl, 'word.md'); put(file, blankNote(has(tplFile) ? read(tplFile) : ['---', 'term: ', 'priority: ', 'level: 0', 'streak: 0', 'due: ', '---', '', '# {{term}}', '', '**核心义**：', '**主例句**：', ''].join('\n'), term, zh, ex)); }
-  else { let text = read(file); if (zh) text = /\*\*核心义\*\*[：:]/.test(text) ? text.replace(/(\*\*核心义\*\*[：:]\s*)(.*)/, (_m, a) => a + zh) : `${text.replace(/\s*$/, '')}\n\n**核心义**：${zh}\n`; if (ex && !field(text, '主例句')) text = `${text.replace(/\s*$/, '')}\n**主例句**：${ex}\n`; put(file, text); }
+  const exams = normExams(b.exams), priority = ['core', 'exam', 'scene'].includes(String(b.priority)) ? String(b.priority) : 'core', cluster = one(b.cluster), ds = (Array.isArray(b.distractors) ? b.distractors : []).map((x) => short(one(x))).filter(Boolean).slice(0, 3), examLine = exams.length ? `[${exams.join(', ')}]` : '';
+  if (!has(file)) { const tplFile = d(SUB.tpl, 'word.md'); put(file, blankNote(has(tplFile) ? read(tplFile) : ['---', 'term: ', 'priority: ', 'level: 0', 'streak: 0', 'due: ', '---', '', '# {{term}}', '', '**核心义**：', '**主例句**：', ''].join('\n'), term, zh, ex, { priority, exams: examLine, cluster, source: one(b.source) })); }
+  else {                                         // 已有卡：释义覆盖、考纲取并集、cluster 只补空，priority 只在 --force 时改
+    let text = read(file); if (zh) text = /\*\*核心义\*\*[：:]/.test(text) ? text.replace(/(\*\*核心义\*\*[：:]\s*)(.*)/, (_m, a) => a + zh) : `${text.replace(/\s*$/, '')}\n\n**核心义**：${zh}\n`;
+    if (ex && !field(text, '主例句')) text = `${text.replace(/\s*$/, '')}\n**主例句**：${ex}\n`;
+    const cur = parseFm(text) || {}, union = normExams(`${cur.exams || ''} ${exams.join(' ')}`), patch = {};
+    if (union.length > normExams(cur.exams).length) patch.exams = `[${union.join(', ')}]`;
+    if (cluster && !String(cur.cluster || '').trim()) patch.cluster = cluster;
+    if (b.force && priority) patch.priority = priority;
+    put(file, Object.keys(patch).length ? writeFm(text, patch) : text);
+  }
   const links = linkTargets(term, `${ex} ${zh}`);                     // 正反各写一条，复习时顺着摸回旧词
   if (links.length) { sec(file, '关系网络（自动建立）', links.map((w) => `- 例句同现：[[${w}]]`)); for (const w of links) if (has(WF(w)) && !read(WF(w)).includes(`[[${term}]]`)) sec(WF(w), '关系网络（自动建立）', [`- 反向关联：[[${term}]]（例句同现）`]); }
-  const cards = json('custom').filter((c) => !(c.term === term && (c.ability || 'reading') === ability));
-  cards.push({ term, ability, senseId: 'custom', source: '加词', zh: short(zh), question: `${term} 的意思是：`, options: [short(zh), ...poolZh(ability, zh, 3, term)], answer: 0, note: ex, links: links.slice(0, 4) });
+  const cards = json('custom').filter((c) => !(c.term === term && (c.ability || 'reading') === ability)), zhS = short(zh), opts = ds.length === 3 ? [zhS, ...ds] : [zhS, ...poolZh(ability, zh, 3, term)];
+  cards.push(Object.assign({ term, ability, senseId: 'custom', source: one(b.source) || '加词', zh: zhS, question: `${term} 的意思是：`, options: opts, answer: 0, note: ex, links: links.slice(0, 4) }, ds.length === 3 ? { distractors: ds } : {}));
   put(cardFile('custom'), JSON.stringify({ cards }, null, 1) + '\n');
   patchWord(state(false), term, { level: 0, streak: 0, due: '' }, file);
-  return { term, ability, zh, example: ex, links, file: rel(file) };
+  return { term, ability, zh, exams, priority, example: ex, links, file: rel(file) };
+}
+/** 批量加词：清单 JSON = [{term, zh, exams, priority, distractors, example, ability}] */
+function cmdAdd(o) {
+  if (!o.file) throw new Error('用法：add --file 清单.json [--dry-run] [--update]');
+  const rows = JSON.parse(read(path.resolve(String(o.file))));
+  if (!Array.isArray(rows)) throw new Error('清单必须是 JSON 数组');
+  let ok = 0, skip = 0, noDist = 0; const bad = [], known = new Set(state(false).words.map((w) => w[0]));
+  for (const b of rows) {
+    const term = safeTerm(b.term);
+    if (!term) { bad.push(`${b.term || '?'}：词不合法`); continue; }
+    if (has(WF(term)) && !o.update) {                              // 默认只补新词，改旧卡要显式 --update
+      if (known.has(term)) { skip++; continue; }
+      if (!o.dryRun) { patchWord(state(false), term, { level: 0, streak: 0, due: '' }, WF(term)); known.add(term); }   // 卡在但 state 缺词：不出题，补回去
+      ok++; continue;
+    }
+    const full = Object.assign({ source: '词表导入' }, b);
+    if (o.update && !b.forceZh) full.zh = '';                      // --update 只补干扰项/考纲，不覆盖手写释义
+    if (o.dryRun) { if (!one(b.zh) && !doc(term).zh) bad.push(`${term}：缺中文释义`); else { ok++; if (!Array.isArray(b.distractors) || b.distractors.length !== 3) noDist++; } continue; }
+    try { addWord(full); ok++; known.add(term); if (!Array.isArray(b.distractors) || b.distractors.length !== 3) noDist++; } catch (e) { bad.push(`${term}：${e.message}`); }
+  }
+  console.log(`${o.dryRun ? '[dry-run] 将入库' : '入库'} ${ok} · 已存在跳过 ${skip} · 失败 ${bad.length} · 缺干扰项 ${noDist}`);
+  if (bad.length) console.log(`失败明细：\n  ${bad.slice(0, 20).join('\n  ')}${bad.length > 20 ? `\n  …还有 ${bad.length - 20} 条` : ''}`);
+  if (noDist) console.log(`  提示：这 ${noDist} 个词没配 distractors，选项由 poolZh 从词库随机抓，可能不搭（配好再 --update 覆盖）`);
+  console.log(`当前 词卡 ${cardScan().n} · state ${state(false).words.length} · custom ${json('custom').length}`);
+  return ok;
+}
+const dirSize = (p) => !has(p) ? 0 : fs.statSync(p).isDirectory() ? fs.readdirSync(p).reduce((a, x) => a + dirSize(path.join(p, x)), 0) : fs.statSync(p).size;
+/** 自己递归复制：Node 的 fs.cpSync 在 Windows 上会报 EIO */
+const copyDir = (src, dst) => { fs.mkdirSync(dst, { recursive: true }); for (const e of fs.readdirSync(src, { withFileTypes: true })) { const s = path.join(src, e.name), t = path.join(dst, e.name); if (e.isDirectory()) copyDir(s, t); else if (e.isFile()) fs.copyFileSync(s, t); } };
+/** 快照：词汇/ + app/cards/ + logs/ → _系统/backup/vocab-YYYY-MM-DD-HHmm/ */
+function cmdBackup(o) {
+  const now = new Date(), stamp = `${day(now)}-${p2(now.getHours())}${p2(now.getMinutes())}`, root = d('_系统/backup'), out = path.join(root, `vocab-${stamp}`), srcs = [SUB.word, SUB.cards, SUB.log].map((s) => d(s)).filter(has);
+  if (!srcs.length) throw new Error('没找到要备份的目录（先确认 vault 路径）');
+  fs.mkdirSync(out, { recursive: true });
+  for (const s of srcs) copyDir(s, path.join(out, path.basename(s)));
+  const man = { day: day(now), at: now.toISOString(), cards: cardScan().n, custom: json('custom').length, stateWords: state(false).words.length, dirs: srcs.map((s) => [rel(s), path.basename(s)]) };
+  put(path.join(out, 'MANIFEST.json'), JSON.stringify(man, null, 1) + '\n');
+  const keep = Math.max(1, Number(o.keep || 10)), all = fs.readdirSync(root).filter((x) => /^vocab-\d{4}-\d{2}-\d{2}-\d{4}$/.test(x)).sort();
+  for (const x of all.slice(0, Math.max(0, all.length - keep))) fs.rmSync(path.join(root, x), { recursive: true, force: true });
+  console.log(`✓ 备份 ${rel(out)}　卡 ${man.cards} · custom ${man.custom} · state ${man.stateWords} 词 · ${(dirSize(out) / 1048576).toFixed(1)} MB（保留最近 ${keep} 份）`);
+  console.log(`  回滚：把该目录里的 词卡/ cards/ logs/ 复制回原位置`);
+  return out;
 }
 /** 收录：回原笔记 / 我的造句 / 我的口语 */
 function collect(b) {
@@ -510,10 +564,10 @@ async function cmdPublish(o) {
 }
 
 // ---------- 入口 ----------
-const CMDS = { mine: cmdMine, serve: cmdServe, speak: cmdSpeak, sync: cmdSync, publish: cmdPublish };
+const CMDS = { mine: cmdMine, serve: cmdServe, speak: cmdSpeak, sync: cmdSync, publish: cmdPublish, add: cmdAdd, backup: cmdBackup };
 function main(argv) {
   const [cmd, ...rest] = argv;
-  if (!CMDS[cmd]) { console.log(['用法: node vocab.js <mine|serve|speak|sync|publish>', '  mine                      错题 / 关系词 → 卡片', '  serve  --port 8787 --limit 30 --local --open --no-token', '  sync   --device 笔记本 --dry-run --fresh      本地 ⇄ Supabase（日志上行 / 待合并下行 / 顺带发布队列）', '  publish --limit 30 --dry-run                 只把今日队列快照推上云（手机外网练）', '  speak  --in 诊断.json  --date 2026-12-05'].join('\n')); process.exit(1); }
+  if (!CMDS[cmd]) { console.log(['用法: node vocab.js <mine|serve|speak|sync|publish|add|backup>', '  mine                      错题 / 关系词 → 卡片', '  serve  --port 8787 --limit 30 --local --open --no-token', '  sync   --device 笔记本 --dry-run --fresh      本地 ⇄ Supabase（日志上行 / 待合并下行 / 顺带发布队列）', '  publish --limit 30 --dry-run                 只把今日队列快照推上云（手机外网练）', '  add    --file 清单.json --dry-run --update    批量加词：term/zh/exams/priority/distractors/example', '  backup --keep 10                             快照 词汇/ + cards/ + logs/ 到 _系统/backup/', '  speak  --in 诊断.json  --date 2026-12-05'].join('\n')); process.exit(1); }
   const o = args(rest);
   if (o.vault) V = path.resolve(String(o.vault));
   const cf = safe(() => JSON.parse(read(d('_系统/config.json'))), {});
