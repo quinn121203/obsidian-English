@@ -75,10 +75,14 @@ function main() {
     const term = one(r.w), en = one(r.en);
     const sheng = one(r.sheng), shu = one(r.shu);
     const key = `${term}|${sheng}`; if (used.has(key)) continue; used.add(key);
-    const ci = customIdx.get(term), isSyCard = ci != null && String(cards[ci].source || '') === '星火熟词生义';
+    const ci = customIdx.get(term), c0 = ci != null ? cards[ci] : null;
+    const isSyCard = !!c0 && String(c0.source || '') === '星火熟词生义';
+    // 自动生成的「X 的意思是：」也是随机选项池抓的（deliver 配「开车」），一并接管；
+    // 但用户手改过 question 的不动，那种是有意 hand-tune 的卡
+    const isAuto = !!c0 && one(c0.question) === `${term} 的意思是：`;
     const hasEn = !!en && part(term).test(en);
     if (!haveCard.has(term)) { skipped.push(`${term}（无词卡）`); continue; }
-    if (!hasEn && !isSyCard) { skipped.push(`${term}（${!en ? '无句' : '句里没这词'}）`); continue; }   // 没句子做不了语境题，除非是待修的老卡
+    if (!hasEn && !isSyCard && !isAuto) { skipped.push(`${term}（${!en ? '无句' : '句里没这词'}）`); continue; }   // 没句子做不了语境题，除非是待修的老卡
 
     const right = pickZh(sheng) || pickZh(shu), wrong = pickZh(shu);
     if (!right) { skipped.push(`${term}（释义洗不干净：${sheng}）`); continue; }
@@ -97,9 +101,9 @@ function main() {
     };
 
     // 有 custom 卡的词：就地修那张卡（它本来就在 new/due 池里，不用再生成一张重复的）
-    if (isSyCard) {
+    if (isSyCard || isAuto) {
       const c = cards[ci];
-      cards[ci] = Object.assign({}, c, { question: base.question, options, answer: 0, distractors: ds, context: '真题', zh: base.zh, reveal: base.reveal }, hasEn ? { sample: en, note: '' } : {});
+      cards[ci] = Object.assign({}, c, { question: base.question, options, answer: 0, distractors: ds, context: '真题', zh: base.zh, reveal: base.reveal, source: '星火熟词生义' }, hasEn ? { sample: en, note: '' } : {});
       fixed.add(term);
       continue;
     }
