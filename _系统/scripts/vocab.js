@@ -134,7 +134,7 @@ function noteDrills() {
           if (!b || !englishEnough(s) || s.length < 40 || s.length > 240 || m[1].indexOf('**') < 6) continue;
           const term = one(b[1]); if (!TERM1.test(term) || !rx(term).test(s)) continue;
           const id = `d-${b36(file + s)}`;
-          out.push(Object.assign({}, base, h32(file + s) % 2 ? { kind: 'fill', id, term, stem: s.replace(rx(term), MASK), answer: term, en: s, check: [term], prompt: hint || `填入那个词` } : { kind: 'write', id, term, en: s, check: [term], prompt: hint || `用 ${term} 说一句` }, { reveal: { 参考句: s, 语境: hint } }));
+          out.push(Object.assign({}, base, h32(file + s) % 2 ? { kind: 'fill', id, term, stem: s.replace(rx(term), MASK), answer: term, en: s, check: [term], prompt: hint || `填入那个词` } : { kind: 'write', id, term, en: s, check: [term], prompt: `用 ${term} 仿写一句${hint ? `｜${hint}` : ''}` }, { reveal: { 参考句: s, 语境: hint } }));
           continue;
         }
         const p = /^[①②③④⑤⑥⑦⑧⑨]\s*\*\*(.+?)\*\*\s*(?:→|->)?\s*(.*)$/.exec(line), pat = p && one(p[1]).replace(/^\.\.\.\s*|\s*\.\.\.$/g, ''), words = p && (pat.match(/[A-Za-z]{4,}/g) || []).map((x) => x.toLowerCase());
@@ -144,9 +144,15 @@ function noteDrills() {
   }
   return out;
 }
+/** `写一句旅行回忆：我们在河边……` → { scene:'旅行回忆', cn:'我们在河边……' }；没这个前缀就退回造句卡 */
+const cnOf = (p) => { const m = /^写一句([^：:]{0,14})[：:]\s*(.+)$/.exec(p || ''); return m ? { scene: m[1].trim(), cn: m[2].trim() } : null; };
 const writingCards = () => [
   ...json('writing').map((c) => ({ en: one(c.sample || ''), term: one(c.term), prompt: one(c.prompt), checks: c.checks })).filter((c) => c.en && c.term && rx(c.term).test(c.en))
-    .map((c) => ({ kind: 'write', from: 'drill', id: `w-${c.term}`, term: c.term, prompt: c.prompt || `用 ${c.term} 写一句`, en: c.en, check: [c.term], where: `场景 · ${c.term}`, src: `w-${c.term}`, reveal: { 参考句: c.en, ...(c.checks ? { 拼写: one(c.checks.spell), 搭配: one(c.checks.collocation) } : {}) } })),
+    .map((c) => {
+      const ck = c.checks || {}, cn = cnOf(c.prompt), id = `w-${c.term}`, base = { from: 'drill', ability: 'writing', id, term: c.term, en: c.en, check: [c.term], src: id };
+      if (!cn) return Object.assign({}, base, { kind: 'write', prompt: c.prompt || `用 ${c.term} 写一句`, where: `场景 · ${c.term}`, reveal: { 参考句: c.en, 拼写: one(ck.spell), 搭配: one(ck.collocation) } });
+      return Object.assign({}, base, { kind: 'trans', cn: cn.cn, scene: cn.scene, cue: one(ck.pattern) || one(ck.collocation), where: `翻译 · ${cn.scene || c.term}`, reveal: { 参考译文: c.en, 结构: one(ck.pattern), 搭配: one(ck.collocation), 拼写: one(ck.spell) } });
+    }),
   ...noteDrills().map((c) => Object.assign({ from: 'drill', ability: 'writing' }, c)),
 ];
 /** 旧词回炉：学过的词（level ≥ 1）用真实经历说一句 */
@@ -164,11 +170,12 @@ function buildQueue(ability, limit) {
   const st = state(), gap = gapIndex(), ws = wordState(st), audio = st.audio || {}, prog = st.notes || {}, sn = st.senses || {}, idx = sampleIdx(), b = { note: [], due: [], gap: [], new: [], reuse: [] };
   const push = (why, c, row) => b[why].push(Object.assign({ c, key: c.id || c.term, why, src: c.src || c.where || c.id || c.term || why }, row));
   if (ability === 'writing') {
-    const lv = (t) => Number((ws.get(t) || {}).level || 0), late = (x) => (x.due && x.due <= day() ? 0 : 1), A = [], B = [];
+    const lv = (t) => Number((ws.get(t) || {}).level || 0), late = (x) => (x.due && x.due <= day() ? 0 : 1), A = [], B = [], C = [];
     for (const c of reuseCards(6)) push('reuse', c, {});
     for (const c of writingCards()) push('new', c, { due: String((prog[c.id] || {}).due || ''), level: Number((prog[c.id] || {}).level || 0) });
-    for (const x of b.new.sort((x, y) => late(x) - late(y) || lv(x.c.term) - lv(y.c.term) || h32(day() + x.key) - h32(day() + y.key))) (x.c.kind === 'fill' ? A : B).push(x);
-    b.new = []; while (A.length || B.length) { if (A.length) b.new.push(A.shift()); if (B.length) b.new.push(B.shift()); }   // 填空 / 造句交错
+    for (const x of b.new.sort((x, y) => late(x) - late(y) || lv(x.c.term) - lv(y.c.term) || h32(day() + x.key) - h32(day() + y.key))) (x.c.kind === 'fill' ? A : x.c.kind === 'trans' ? B : C).push(x);
+    // 填空 / 翻译 / 仿写 轮转，且翻译一轮出两次：写作板块主线是中译英，填空和仿写当穿插
+    b.new = []; while (A.length || B.length || C.length) { if (A.length) b.new.push(A.shift()); if (B.length) b.new.push(B.shift()); if (C.length) b.new.push(C.shift()); if (B.length) b.new.push(B.shift()); }
   } else {
     let relN = 0;
     for (const c0 of stock(ability)) {
@@ -497,7 +504,7 @@ async function cmdPublish(o) {
   const n = KINDS.reduce((a, k) => a + payload[k].length, 0), kb = (JSON.stringify(payload).length / 1024).toFixed(0);
   const line = `${d0} · ${KINDS.map((k) => `${k} ${payload[k].length}`).join(' · ')}（共 ${n} 张 ${kb}KB）`;
   if (o.dryRun) { console.log(`  dry-run ${line}`); return { dryRun: n }; }
-  await sb(c, 'vocab_queue?on_conflict=uid,day', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify([{ day: d0, payload }]) });
+  await sb(c, 'vocab_queue?on_conflict=uid,day', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify([{ day: d0, payload, updated_at: new Date().toISOString() }]) });   // updated_at 有 default now()，但冲突更新时不会自动刷新，得显式带上
   console.log(`  ✓ 队列快照已上云：${line}`);
   return { day: d0, cards: n };
 }
