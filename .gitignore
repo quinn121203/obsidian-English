@@ -1,0 +1,32 @@
+# 不进仓库的东西
+
+# 云端凭证（含邮箱密码）
+_系统/config.json
+_系统/logs/.sb-token.json
+
+# 运行时产物：都能从 md + 日志重建
+_系统/logs/
+_系统/app/cards/
+_系统/inbox/
+
+# 你的私人笔记（开源时只推代码，vault 走私有仓）
+词汇/
+阅读/
+写作/
+口语/
+听力/
+
+# 系统垃圾
+.DS_Store
+Thumbs.db
+node_modules/
+*.log
+
+# 含本机路径的启动脚本（各人自己写）
+_系统/启动词汇.bat
+
+# 历史遗留、代码里已不引用的数据
+_系统/scripts/data/
+
+# 顶层私人笔记
+00 *.md

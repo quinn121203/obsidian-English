@@ -1,0 +1,87 @@
+-- ═══════════════════════════════════════════════════════════════
+--  vocab.js · Supabase schema
+--  两种应用方式，任选其一：
+--    a) Supabase 的 GitHub 集成指向本仓库 → 推上来自动执行
+--    b) 手动：控制台 → SQL Editor → 整段粘贴 → Run
+--
+--  设计铁律：md 文件是唯一真源，这里三张表全是「可重建」或「只追加」的。
+--    1. vocab_reviews  只追加的复习日志（多设备同步的同步单位）
+--    2. vocab_cards    词卡索引（从词卡 md 派生，删了能重建）
+--    3. vocab_pending  手机在外网练完，先丢这儿，回家由执行器拉走合并
+--  任何一张表被清空，都不会丢一条你手写的笔记。
+-- ═══════════════════════════════════════════════════════════════
+
+-- ── 1. 复习日志（append-only） ────────────────────────────────
+create table if not exists public.vocab_reviews (
+  id         bigint generated always as identity primary key,
+  uid        uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  ts         timestamptz not null,
+  device     text not null default 'local',
+  card_id    text,
+  term       text,
+  ability    text not null check (ability in ('reading','listening','writing','speaking','chat')),
+  rating     text not null check (rating in ('again','hard','good','easy')),
+  level      int  not null default 0,
+  streak     int  not null default 0,
+  due        date,
+  src        text,                       -- note / drill / reuse / sense / word
+  dedupe     text not null,              -- ts|cardId|ability，用来做幂等
+  created_at timestamptz not null default now(),
+  unique (uid, dedupe)
+);
+
+-- ── 2. 词卡索引（派生） ──────────────────────────────────────
+create table if not exists public.vocab_cards (
+  uid        uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  term       text not null,
+  zh         text,
+  senses     jsonb not null default '[]'::jsonb,   -- ["承诺，答应","前途，潜力"]
+  sample     text,
+  links      jsonb not null default '[]'::jsonb,   -- [{w,why}]
+  cluster    text,                                  -- 语义场
+  level      int  not null default 0,
+  streak     int  not null default 0,
+  due        date,
+  updated_at timestamptz not null default now(),
+  primary key (uid, term)
+);
+
+-- ── 3. 手机待合并队列 ───────────────────────────────────────
+create table if not exists public.vocab_pending (
+  id         bigint generated always as identity primary key,
+  uid        uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  device     text not null default 'phone',
+  payload    jsonb not null,             -- 整个 /api/review 的 body
+  merged_at  timestamptz,
+  created_at timestamptz not null default now()
+);
+
+-- ── 索引 ────────────────────────────────────────────────────
+create index if not exists vocab_reviews_uid_ts  on public.vocab_reviews (uid, ts desc);
+create index if not exists vocab_cards_uid_due   on public.vocab_cards   (uid, due);
+create index if not exists vocab_pending_open    on public.vocab_pending (uid, created_at) where merged_at is null;
+
+-- ── 行级权限：每个登录用户只能碰自己那几行 ─────────────────
+alter table public.vocab_reviews enable row level security;
+alter table public.vocab_cards   enable row level security;
+alter table public.vocab_pending enable row level security;
+
+drop policy if exists own_reviews on public.vocab_reviews;
+drop policy if exists own_cards   on public.vocab_cards;
+drop policy if exists own_pending on public.vocab_pending;
+
+create policy own_reviews on public.vocab_reviews
+  for all to authenticated using (auth.uid() = uid) with check (auth.uid() = uid);
+
+create policy own_cards on public.vocab_cards
+  for all to authenticated using (auth.uid() = uid) with check (auth.uid() = uid);
+
+create policy own_pending on public.vocab_pending
+  for all to authenticated using (auth.uid() = uid) with check (auth.uid() = uid);
+
+-- ── 顺手给你一个视图：每个能力今天练了多少 ────────────────
+create or replace view public.vocab_today as
+  select uid, ability, count(*) as n, max(ts) as last_at
+  from public.vocab_reviews
+  where ts >= date_trunc('day', now())
+  group by uid, ability;

@@ -1,0 +1,6 @@
+{
+  "url": "https://xxxxxxxxxxxx.supabase.co",
+  "anonKey": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9....（Project Settings → API → anon public）",
+  "email": "你的登录邮箱（在 Supabase Authentication → Users 里建一个）",
+  "password": "那个账号的密码"
+}

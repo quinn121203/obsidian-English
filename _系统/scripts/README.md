@@ -1,0 +1,229 @@
+# scripts 说明（v17）
+
+`vocab.js` 是唯一入口，三个子命令。**都在 `英语/_系统/` 下执行**。`server.js` 只是给启动 bat 用的转发（3 行）。
+
+```bash
+node scripts/vocab.js mine     # 笔记 → 卡片（错题 / 写作例句 / 句型）
+node scripts/vocab.js serve    # 执行器：电脑 + 手机（同 wifi），启动时并入收件箱
+node scripts/vocab.js speak    # 口语诊断 JSON → 词卡 / 缺口 / 台账
+```
+
+v16 → v17 的变化：阅读多了两种卡 —— **义项卡**（词的每个义项单独测、单独排期，存在 `state.senses`）和**辨析卡**（`relCards()` 把词卡里的 `[[词]]（区别：…）` 变成挖空选词题，写进 `cards/rel.json`）；笔记卡改成**到期才出**，辨析卡每轮最多 3 张；选项打乱收成一个 `mix()`。
+v15 → v16 的变化：**写作的题不再由脚本出，从你的写作 / 口语笔记里挖**（`noteDrills`：`> 句子 **词** 句子` → 填空或造句，按句子 hash 交替；`① **句型** → 中文` → 句型造句）；写作队列把填空和造句**交错**排；阅读题干上多一块**语境**（`ctx()`）；写 / 说 / 聊完多一个**优化 → 收录**闭环（`polish` 21 条本地规则 + `collect` 写回原笔记）；听力曲线丢失时的回填**兼容旧日志格式**，并且和笔记卡共用一次扫描（`fromLog`）。
+v14 → v15 的变化：写作改成挖真句子（`writing.json` 的 `sample`），加词自动正反双链，听力播放键在听写模式下也能点。
+更早删掉的：`sync`（并进 `serve` 启动）、`tune`（一次性迁移，已跑完）、`import`、`POST /api/inbox`、评分前备份、`reports/*.log`。
+
+## 状态：一个文件
+
+`logs/state.json`
+
+```json
+{ "n": 2615, "newest": 1796354070448,
+  "words": [["abandon", 2, 1, "2026-12-07"]],
+  "notes": { "read-…-Q4": { "level": 2, "streak": 1, "due": "2026-12-07", "last": "2026-12-04", "ability": "reading" } },
+  "senses": { "s-promise-0": { "level": 2, "streak": 1, "due": "2026-12-08", "last": "2026-12-05" } },
+  "audio": { "foundation": [1, 0, "2026-12-06"] } }
+```
+
+- `words` 是 `[term, level, streak, due]` 四元组，**2615 张词卡的调度都在这里**，不再一卡一文件去读
+- `notes` 是笔记卡（错题 / 辨析 / 写作填空 / 造句 / 旧词回炉）的调度，它们没有自己的笔记，只能放这儿
+- `senses` 是**义项**的调度，key 是 `s-<词>-<第几个义项>` —— 一词多义各走各的曲线，和词卡本身互不影响
+- `audio` 是听力单独一条曲线，不写词卡 frontmatter
+- `n` + `newest` 是缓存指纹：词卡数量 + 最新 mtime。对不上（你在 Obsidian 里改了卡）就全量重扫一次
+- **`notes` 和 `audio` 丢了都能长回来**：`fromLog()` 扫 `logs/review-*.jsonl`（append-only），笔记卡按 `cardId`、听力按 `term`（旧行是 `wordId` / `reps`，也认）。一次扫描同时回填两样
+- 复习一张词卡时**同时**写 md 的 frontmatter（Dataview 要用）和 `state.json`，互不覆盖
+
+实测：`/api/queue` 端到端 625ms → 261ms（其中静态文件本身就占 ~200ms，纯计算从 ~400ms 降到 ~15ms）。
+
+## 调度
+
+`next(level, streak, rating)`，一个函数说完：
+
+| rating | level | streak | 间隔（按 `min(streak,3)` 查表） |
+|---|---|---|---|
+| again | 0 | 归零 | 1 天 |
+| hard | 1 | 归零 | 2 天 |
+| good | 2 | +1 | 1 / 3 / 7 / 15 天 |
+| easy | 3 | +1 | 2 / 5 / 12 / 25 天 |
+
+没有 ease、没有 interval 字段、没有四维分记。四种能力共用这一份 `next`，落点不同（词卡 md / `notes` / `audio`）。
+
+## 队列（`buildQueue`）
+
+四种排队理由，就是优先级：
+
+```
+笔记卡（错题 / 辨析：没测过或到期才出，不再「全上」）
+  → 义项卡（这个词的某个义项没测过或到期了）
+  → 缺口（词汇/缺口/ 里有档案且 streak < 3）
+  → 到期（due ≤ 今天，烂得最久的先上）
+  → 新词（level 0 且没有 due，吃剩下的额度）
+```
+
+四档是**轮转取牌**（`note, due, gap, new, note, due, new`），不是抽干一档再下一档 —— 之前会出现连做 21 张同篇错题。
+再加一条**同源节流**：上一张的 `src`（错题文件名 / 笔记路径 / `w-term` / `ru-term`）和候选一样就跳过，同一篇的题不会连着出。
+
+**笔记卡现在受调度管**：`notes` 段有 `due` 的，没到期就不出。97 张辨析卡因此不会一次糊上来；再加一条硬顶——辨析卡每轮最多 3 张。
+
+**义项卡有自己的一条线**：`state.senses` 里 `s-<词>-<i>` 到期就把词单独拉进队列（不等词卡到期），所以「测过的义项」不会被饿死。同一个 id 在两处都产出时只留一张（去重）。
+
+写作那条线单独排：`reuse`（旧词回炉，最多 6 张）在前，剩下的按「逾期 → level 低 → hash」，然后把 `fill` 和 `write` **交替插花**（`A/B` 两摞轮流取），前 12 张是 `write fill write ×3 …`——不会连着十张同一种。
+
+- 笔记卡排最前是刻意的：它跟你昨天做错的题直接相关，且总量有限，一两周就消化完
+- 新词不设固定配额，只吃剩额：到期一多，新词自动被挤成 0 —— 先还债
+- 练过、没到期、也不是缺口 → 不进队列，不打扰
+- 想一天多做几张：`serve --limit 50`
+
+## 写作卡从哪来（`writingCards`）
+
+两个来源合起来就是一整个写作队列：
+
+| 来源 | 规则 | 产出 |
+|---|---|---|
+| `app/cards/writing.json` | 每条 `term / sample / prompt / checks`，`sample` 必须出现 `term` | `kind: write`，`prompt` = 中文场景，答完给参考句 + 拼写 + 搭配 |
+| `写作/**`、`口语/**` 里的引用行 | `> The number of tourists **dropped dramatically** in 2009.` | `kind: fill`（这句挖掉那个词，中文提示）或 `kind: write`（给中文提示，自己写一句），由 `h32(文件+句子) % 2` 决定 |
+| 同上文件里的句型行 | `① **... dropped dramatically ...** → 变化动词 + 幅度副词` | `kind: write`，`pattern` 是句型里的关键词，答完给「结构 / 出自」 |
+| `state.json` 里 `level ≥ 1` 的词（`reuseCards`） | 按 `h32(今天+词)` 抽，例句从词卡 / 写作卡 / 听力卡 / 阅读卡四级兜底 | 「用 X 说一件你自己的事」 |
+
+采集门槛（宁缺毋滥）：整句英文（不含中文）、不少于 5 个英文词、长度 40–240、`**词**` 不在行首 6 字符内、目标词是 1–2 个英文单词且在句子里出现。句型行的 `pattern` 至少 2 个 ≥4 字母的实词，且不能含中文。
+
+卡片 id 由内容算出（`d-<hash>` / `p-<hash>` / `w-<term>` / `ru-<term>`），所以重跑永远同一批 id，调度历史不会丢；**改了句子措辞 = 新 id = 历史清零**，这是刻意的。
+
+## 阅读卡（`mineMistakes` / `stock`）
+
+`mine`（`serve` 启动时自动跑一次）做两件事：错题 → `cards/mined.json`，词卡里有「例句 + `[[词]]（区别：…）」的 → `cards/rel.json`。两者都是按内容算 id，重跑幂等。
+
+`阅读/**/*错题*.md` 按 `^## Qn$` 切块，取 `**题目**` `**原文**` `我的答案` `正确答案` `**错因**`：
+
+- `kind: choice`，选项 = 正确答案 + **你当时的错答** + 同篇其他题答案，题面里的 `(a / b)` 候选括号清掉（选项已经给了）
+- **原文整段直接显示、不挖空**；要填的是题面那个空。答完原文里答案词 `<mark>` 高亮
+- 题干上另有一块**语境**（`ctx()`）：反应式卡（`kind: choice`）先给一句带这个词的真句，**答之前就能在句子里认词义**；答完若有原文，整块换成原文
+- 释义来自词卡 `**核心义**`，没有词卡就退回正确选项
+
+### 义项卡（`sensesOf` / `pickSense` / `senseCard`）
+
+`核心义` 按 `；` `;` `|` `/` 拆成义项（括号里的注解剥掉，每个 2–20 字，最多 4 个）。一个词不再只有一张卡：
+
+- 第 1 轮 `promise 最常用的意思是：`，第 2 轮 `promise 除了「承诺，答应」，还可以表示：`，第 3 轮换下一个义项
+- 选项 = 该义项的释义 + 3 个**别的词**的释义（**同词其它义项绝不做干扰项**，否则两个都对）；干扰项优先取有双链关系的词
+- 只对「没有 `context` 的纯词卡 / 加词卡」义项化 —— `reading.json` 里带句子的题保持原样，它们考的是在句子里认词
+- 答完 `reveal` 里给「全部义项 + 主例句」，`zh` 也变成所有义项拼起来
+
+### 辨析卡（`relCards` → `cards/rel.json`）
+
+词卡里的 `[[pledge]]（区别：promise 口头书面都行；pledge 更正式）` 就是题源。`mine` 扫一遍词卡，凑齐「例句 + 区别说明」的写进 `rel.json`（当前 97 张）：
+
+- 例句：词卡主例句 → 没有就用 `sampleIdx()` 里这个词在你其它卡片中的那句
+- 选项 = 本词 + 至多 2 个有关系说明的词 + 补足到 4 个的**同词性**干扰词（`kindOf()` 按后缀判名词/动词/形容词/副词）
+- `kind: choice` + `stem`（挖空句），前端把它渲染成「挖空句 + 这句里该用哪一个？」
+- 进度进 `notes` 段（`r-<词>`），不走词卡进度
+
+听力两套练法，`localStorage['vocab-lmode']` 记住选择：`dictate`（默认）给挖空句 + 输入框，判 `term`，差一个字母判「差一点」；`choose` 是「听句子选中文意思」。听力进度单独存 `audio` 段。
+
+## 优化 → 收录（`polish` / `collect`）
+
+`POST /api/polish {text, term}` → `{ok, issues:[{bad,msg,fix}], better, words}`
+
+本地 21 条规则，不联网，按顺序扫一遍，命中就记一条 issue 并改写：
+
+`very + 动词` · `according to me` · `discuss about` · `emphasize on` · 不可数名词复数 · `make a progress` · `pay attention on` · `depend of` · `be consisted of` · `there have` · `there are + 不可数` · `people is` · `everyone are` · `although…but` · `because…so` · `in the nowadays` · `a lot of`（可数→many / 不可数→a great deal of / 代词→many of）· `etc.` · `more and more`（形容词→increasingly / 不可数→increasing / 名词→an increasing number of）· `the number of … are` · `a number of … is` · `many of them is` · 缩写。
+末尾再补：中文没换掉、太短（< 6 词）、句末标点、句首大写、没用上目标词。改写永远不改你写的原句本身（只用于展示和收录时的「改为」）。
+
+`POST /api/collect {ability, text, better, term, note}` → `{ok, wrote, file}`（`wrote` 为 `false` = 那行已经存在，不重复写）
+
+| 情况 | 写到哪 |
+|---|---|
+| `note` 是 `写作/` 或 `口语/` 下的真实路径（且不含 `..`） | 就写那篇的 `## 我的造句` |
+| `ability: speaking` 或 `chat` | `口语/我的口语/YYYY-MM.md` |
+| 其它 | `写作/我的造句/YYYY-MM.md` |
+
+行格式 `- 2026-12-05 用 term：你写的（改为：改后）`，**只追加、不覆盖**，同一个文件里完全相同的行不重复写。`/api/sentence` 是它的旧入口（等价 `collect({ability:'writing'})`）。
+
+## serve
+
+```bash
+node scripts/vocab.js serve --port 8787 --limit 30 --open
+node scripts/vocab.js serve --local        # 只绑 127.0.0.1，手机连不上
+```
+
+监听 `0.0.0.0`，启动时打印局域网地址（网页右上「···」也能看/复制）。手机连同一个 wifi，浏览器输那个地址即可：
+**手机上的评分直接写回电脑里的 `词汇/词卡/*.md` 和 `state.json`，不经过任何云端。**
+
+| 接口 | 说明 |
+|---|---|
+| `GET /api/queue?ability=reading\|listening\|writing\|speaking` | 队列 + 今日已练 + 手机地址（写作会带 `missing` 提示） |
+| `GET /api/gaps` | 缺口账本 |
+| `POST /api/review` | 单条，或 `{batch:[...]}` 批量补交（逐条 try，坏的进 `fail`） |
+| `POST /api/add` | 加词：建卡 + `custom.json` + 自动双链 + `state.json` 补一行 |
+| `POST /api/polish` | 21 条规则挑错 → issue 列表 + 改后整句 |
+| `POST /api/collect` | 收录一句 → 回原笔记 / 我的造句 / 我的口语 |
+| `POST /api/draft` | 对话页「存草稿」→ `_系统/inbox/口语-<日期> <时分>.md` |
+
+所有 POST 走同一个 `guard()`：抛错就 `400 {ok:false,error}`，前端只认 `ok`。
+
+前端断网时把评分存在 `localStorage`，回网自动补交；永远连不上就「导出 .jsonl」→ 丢进 `_系统/inbox/` → **下次 `serve` 启动自动并入**（`mergeInbox()`，并完移进 `logs/synced/`）。
+
+## speak
+
+```bash
+node scripts/vocab.js speak --in _inbox/diag-2026-12-04.json
+cat diag.json | node scripts/vocab.js speak
+```
+
+模型只产 JSON，**落盘全交给命令**：手写 frontmatter 会写坏，也没法去重。
+
+| 输入字段 | 说明 |
+|---|---|
+| `gaps[].en` | 词典原形。含 `\ / : * ? " < > \| [ ] # ^` 或超 60 字符会被拒 |
+| `gaps[].prompt` / `sample` | **两项都给才建口语卡**；`sample` 必须出现该词（容忍 `-s/-ed/-ing`） |
+| `grammar[]` / `upgrades[]` | 只进台账（月度 `logs/speaking/YYYY-MM 口语台账.md`，带 hash 幂等标记） |
+| `ratings[]` | 走 `record()`，和网页评分同一条路径 |
+
+落点：`词汇/词卡/<en>.md`（没有就按模板建）、同卡 `## 口语卡壳（自动追加）`、`词汇/缺口/<en>-缺口.md`、`app/cards/speaking.json`、`logs/speaking-YYYY-MM.jsonl`。
+
+## 加词（没有命令）
+
+执行器里点「··· → 加一个词」或对话页的「加词」，填英文词 + 中文释义 + 例句：
+
+- 新建 `词汇/词卡/<词>.md`（按 `_系统/templates/word.md` 的**空值行**填，不是 `{{}}` 占位符）
+- 卡片写进 `_系统/app/cards/custom.json`（单独一个文件，重抽 core 卡不会覆盖），干扰项从同能力的卡里取 3 个释义
+- **自动双链**：例句里出现的、库里已有的词，写进新卡的 `## 关系网络（自动建立）`，同时给旧词卡补一条「反向关联」
+- `state.json` 补一行，加完就在「阅读」的新词最前面；例句留空就 `sampleFor()` 从你自己的卡片里捞一句
+- 释义取「你填的 → 词卡已有的 `核心义`」，**两个都空就报错、不建卡**：v16 之前这种情况会把选项退化成「英文词 + 中文干扰项」，那张卡永远做不对
+- 卡片带 `zh`（答完显示释义）和 `links`（答完显示「联系」）；干扰项 `poolZh()` 先取同能力的卡，不够再抽词卡核心义，**只放中文**，长释义截到第一个分号前
+
+## 收件箱（没有命令）
+
+`serve` 启动时调 `mergeInbox()`：读 `_系统/inbox/*.jsonl`，每行一条 `{wordId|cardId, rating, ability}`，走 `record()`，然后把文件移到 `logs/synced/`。所以「把手机上的记录弄回来」不需要单独的命令——丢进 inbox，重开执行器就行。
+
+## 选项打乱
+
+`mix(id, options, answer)` 在内存里按 `h32(id)` 重排选项，**不写盘**：文件里 `answer` 永远指向原始位置，也不存在「正确答案总在第 2 个」的泄漏。刷新页面选项会重新排，答案位置不固定。`stock()` 和义项卡共用这一个函数。
+
+## sync（Supabase · 纯 fetch，无依赖）
+
+```bash
+node vocab.js sync --selftest          # 不连网，只看本地准备好了没（日志行数 / 有释义的卡数）
+node vocab.js sync --dry-run           # 连上去读一次，一行不写
+node vocab.js sync --device 笔记本      # 真推 + 真拉
+```
+
+**三条铁律**，破了就会把真源搞坏：
+
+1. **md 是唯一真源。** 云端只放「可重建」或「只追加」的东西。`sync` 除了合并 `pending` 时调一次 `record()`（那是正常写词卡），不碰任何 md。
+2. **日志只追加。** `vocab_reviews` 用 `dedupe = ts|cardId|ability` 做唯一键，重复推是幂等的（`resolution=ignore-duplicates`）。这也是为什么多设备同步不需要冲突解决——两边都只会往上加行。
+3. **state 永不上行。** `level/streak/due` 是日志算出来的结果，推上去成真源就回不来了。`vocab_cards` 里的这三列只是给人看/给手机排队的**快照**。
+
+| 表 | 方向 | 内容 | 丢了怎么办 |
+|---|---|---|---|
+| `vocab_reviews` | ↑ 上行 | 复习日志，和 `review-YYYY-MM.jsonl` 同构 | md 里没有，靠它才是真丢了；所以这张表才是要备份的 |
+| `vocab_cards` | ↑ 上行 | 2615 张词卡的索引（释义 / 义项 / 例句 / 关系词 / 语义场） | `sync` 重跑即重建 |
+| `vocab_pending` | ↓ 下行 | 手机在外网练完的评分，`merged_at` 为空的是待合并 | 未合并的会一直在；已合并的只是回执 |
+
+认证走 Supabase Auth 邮箱密码（`/auth/v1/token?grant_type=password`），access_token 缓存在 `_系统/logs/.sb-token.json`，过期前 60 秒自动续，401 时重试一次。**没有 service_role key，没有明文密码进仓库**——`_系统/config.json` 在 `.gitignore` 里。
+
+`sense` 的义项进度（`state.senses`）和笔记卡（`state.notes`）都从日志回填，所以 `vocab_reviews` 一旦完整，换台电脑 clone 下来跑一次 `sync` 就能把调度状态长回来 —— 前提是 md 也在（那是你另一条 git 私有仓的事）。
+
+## 退出码
+
+`0` 成功（含部分跳过），`1` 输入缺失 / JSON 非法 / 模板缺失。

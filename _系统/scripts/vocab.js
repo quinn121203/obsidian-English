@@ -1,0 +1,766 @@
+#!/usr/bin/env node
+/** vocab.js v17 · mine / serve / speak
+ *  阅读：义项卡（一词多义逐个测）+ 辨析卡（近义/易混词做选项）；写作：从笔记挖填空/造句；写读说聊都能优化 → 收录回 obsidian。
+ *  紧凑风格：一个函数一行起，同一件事并一行；逻辑没删。 */
+'use strict';
+const fs = require('fs'), path = require('path'), http = require('http'), os = require('os');
+let V = path.resolve(__dirname, '..', '..');
+const SUB = { word: '词汇/词卡', gap: '词汇/缺口', log: '_系统/logs', tpl: '_系统/templates', app: '_系统/app', cards: '_系统/app/cards', inbox: '_系统/inbox', wr: '写作', sp: '口语' };
+const KINDS = ['reading', 'listening', 'writing', 'speaking'], RATES = ['again', 'hard', 'good', 'easy'], MASK = '____';
+const LVL = { again: 0, hard: 1, good: 2, easy: 3 }, STEP = { again: [1], hard: [2], good: [1, 3, 7, 15], easy: [2, 5, 12, 25] };
+const d = (...p) => path.join(V, ...p), has = fs.existsSync, read = (p) => fs.readFileSync(p, 'utf8');
+const put = (p, s) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, s, 'utf8'); };
+const p2 = (n) => String(n).padStart(2, '0'), one = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+const day = (t = new Date()) => `${t.getFullYear()}-${p2(t.getMonth() + 1)}-${p2(t.getDate())}`, clock = () => { const t = new Date(); return `${p2(t.getHours())}:${p2(t.getMinutes())}`; };
+const strip = (s) => String(s).replace(/\*\*/g, '').replace(/[❌✅]/g, '').trim();
+const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), rx = (s, f) => new RegExp(f || `\\b${esc(s)}`, 'i');
+const part = (t) => new RegExp(`\\b${esc(t)}(?:s|es|ed|d|ing|ly|er|est)?\\b`, 'i');
+const CJK = /[\u4e00-\u9fa5]/, rel = (f) => path.relative(V, f).split(path.sep).join('/'), b36 = (s) => h32(s).toString(36);
+function h32(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+function addDays(s, n) { const t = new Date(`${String(s).slice(0, 10)}T00:00:00Z`); if (Number.isNaN(t.getTime())) return ''; t.setUTCDate(t.getUTCDate() + Number(n || 0)); return `${t.getUTCFullYear()}-${p2(t.getUTCMonth() + 1)}-${p2(t.getUTCDate())}`; }
+function args(argv) {
+  const o = { _: [] };
+  for (let i = 0; i < argv.length; i++) { const a = argv[i]; if (!a.startsWith('-')) { o._.push(a); continue; } const [k, v] = a.replace(/^--?/, '').split('='); o[k.replace(/-([a-z])/g, (_m, c) => c.toUpperCase())] = v !== undefined ? v : (argv[i + 1] && !argv[i + 1].startsWith('-') ? argv[++i] : true); }
+  return o;
+}
+
+// ---------- frontmatter ----------
+const ORDER = ['term', 'exams', 'priority', 'cluster', 'level', 'streak', 'due', 'last', 'source', 'my_example', 'my_note'];
+const splitFm = (t) => { const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(t); return m ? [m[1], t.slice(m[0].length)] : [null, t]; };
+const yamlVal = (v) => { const s = String(v == null ? '' : v); return !s || /^\[[^\]]*\]$/.test(s) || /^[A-Za-z0-9\u4e00-\u9fa5][^#:"'\n]*$/.test(s) ? s : `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`; };
+function parseFm(t) { const [fm] = splitFm(t); if (fm === null) return null; const o = {}; for (const l of fm.split(/\r?\n/)) { const m = /^([A-Za-z_][\w-]*):[ \t]*(.*)$/.exec(l); if (m) o[m[1]] = m[2].trim().replace(/^["']|["']$/g, '').split('#')[0].trim(); } return o; }
+function writeFm(t, p) {
+  const [fm, body] = splitFm(t), cur = (fm === null ? {} : parseFm(t)) || {}, m = Object.assign({}, cur, p), out = ORDER.filter((k) => k in m).map((k) => `${k}: ${yamlVal(m[k])}`);
+  for (const k of Object.keys(cur)) if (!ORDER.includes(k)) out.push(`${k}: ${yamlVal(cur[k])}`);
+  return `---\n${out.join('\n')}\n---\n${body}`;
+}
+/** 往笔记里追加一个小节；同一天同一句不重复写 */
+function sec(file, head, lines) {
+  const t = has(file) ? read(file) : '', h = `## ${head}`, ln = lines.filter((x) => x.trim() && !t.includes(x.trim()));
+  if (!ln.length) return false;
+  put(file, t.includes(h) ? t.replace(new RegExp(`(${esc(h)}[^\\n]*\\n)`), (m) => `${m}${ln.join('\n')}\n`) : `${t.replace(/\s*$/, '')}\n\n${h}\n${ln.join('\n')}\n`);
+  return true;
+}
+
+// ---------- 词卡：释义 / 例句 / 联系 ----------
+const wfile = (t) => d(SUB.word, `${t}.md`);
+function field(t, name) { const m = new RegExp(`\\*\\*${name}\\*\\*[：:][ \\t]*([^\\n]*)`).exec(t); return m ? one(strip(m[1])) : ''; }   // 不能跨行
+function meta(term) {
+  if (!term || !has(wfile(term))) return { zh: '', sample: '', links: [] };
+  const t = read(wfile(term)), fm = parseFm(t) || {}, links = [...t.matchAll(/\[\[([^\]|#]+)/g)].map((m) => m[1].trim()).filter((x) => x && x !== term);
+  return { zh: field(t, '核心义').slice(0, 90), sample: field(t, '主例句') || one(fm.my_example), links: [...new Set(links)].filter((w) => has(wfile(w))).slice(0, 5) };
+}
+/** 一次扫完卡片，建「词 → 一句真句子」索引：词卡没写主例句也照样有例句 */
+function sampleIdx() {
+  const m = new Map();
+  for (const n of ['writing', 'listening', 'reading', 'speaking']) for (const c of json(n)) { const t = c.term || c.word, s = one(c.sample || c.audio || c.context || ''); if (t && s && !m.has(t) && rx(t).test(s)) m.set(t, s); }
+  return m;
+}
+function sampleFor(c, term, idx) {
+  const t = String((c.reveal || {})['原文'] || c.text || c.context || '').replace(/_{2,}/g, term);
+  return c.en || c.sample || meta(term).sample || idx.get(term) || (!term || !t ? '' : t.split(/(?<=[.!?])\s+/).find((s) => rx(term).test(s)) || '');
+}
+function sampleOf(term) {
+  const s = meta(term).sample; if (s) return s;
+  for (const n of ['writing', 'reading', 'listening']) { const c = json(n).find((x) => (x.term || '') === term && (x.sample || x.audio || x.context)); if (c) return one(c.sample || c.audio || c.context); }
+  return '';
+}
+/** 一个词有几个义项：核心义按 ；/ / 拆开，括号里的注解不算义项 */
+const sensesOfZh = (zh) => zh ? [...new Set(zh.split(/[；;|]|\s\/\s|\/ | \//).map((s) => one(s.replace(/[（(][^）)]*[）)]/g, '')).replace(/^[、，,]+|[。.；;]+$/g, '')).filter((s) => s.length >= 2 && s.length <= 20))].slice(0, 4) : [];
+const sensesOf = (term) => sensesOfZh(meta(term).zh);
+/** 下一轮该测哪个义项：没测过的优先，其次到期最早；全测过且没到期返回 -1（这一轮不出义项卡） */
+function pickSense(term, n, sn) {
+  const rows = [...Array(n)].map((_, i) => sn[`s-${term}-${i}`] || [0, 0, '']);
+  const fresh = rows.findIndex((r) => !r[2]);
+  if (fresh >= 0) return fresh;
+  const soon = rows.map((r, i) => [String(r[2]), i]).filter(([du]) => du <= day()).sort((a, b) => a[0].localeCompare(b[0]))[0];
+  return soon ? soon[1] : -1;
+}
+/** 义项卡：问「最常用」或「除了第一个，还表示什么」——同词的其它义项不能当干扰项，否则两个都对 */
+function senseCard(c, term, senses, i) {
+  const ans = senses[i], opts = [ans, ...poolZh('reading', ans, 3, term).filter((x) => !senses.includes(x) && x !== ans)].slice(0, 4), m = mix(`s-${term}-${i}`, opts, 0);
+  return Object.assign({}, c, {
+    question: i === 0 ? `${term} 最常用的意思是：` : `${term} 除了「${senses[0]}」，还可以表示：`,
+    options: m.options, answer: m.answer, senseIdx: i,
+    zh: senses.join('；'), reveal: { 义项: senses.map((s, k) => `${k + 1}. ${s}`).join('　'), 例句: meta(term).sample || '' },
+  });
+}
+
+// ---------- 状态 ----------
+const stateFile = () => d(SUB.log, 'state.json'), saveState = (st) => (put(stateFile(), JSON.stringify(st) + '\n'), st);
+const wordState = (st) => new Map(st.words.map(([t, l, s, du]) => [t, { level: l, streak: s, due: du }]));
+/** 笔记卡和听力曲线都不在 md 里，丢了就从 append-only 的复习日志长回来 —— 一次扫完，两样一起出 */
+function fromLog() {
+  const dir = d(SUB.log), note = {}, audio = {}, sense = {};
+  if (!has(dir)) return { note, audio, sense };
+  for (const f of fs.readdirSync(dir).filter((x) => /^review-\d{4}-\d{2}\.jsonl$/.test(x)).sort())
+    for (const l of read(path.join(dir, f)).split('\n')) {
+      if (!l.trim()) continue;
+      try {
+        const r = JSON.parse(l), t = r.term || r.wordId, row = { level: r.level, streak: r.streak, due: r.due, last: String(r.ts).slice(0, 10), ability: r.ability };
+        if (r.cardId && /^s-/.test(r.cardId)) sense[r.cardId] = row; else if (r.cardId) note[r.cardId] = row;
+        if (r.ability === 'listening' && t) audio[t] = [Number(r.level ?? r.reps ?? 1), Number(r.streak ?? 0), String(r.due || '')];
+      } catch { /* 坏行 */ }
+    }
+  return { note, audio, sense };
+}
+function rebuild() {
+  let prev = null; try { prev = JSON.parse(read(stateFile())); } catch { /* 没有 */ }
+  const st = { n: -1, newest: 0, words: [], audio: (prev || {}).audio || {}, notes: (prev || {}).notes || {}, senses: (prev || {}).senses || {} }, dir = d(SUB.word), lg = fromLog();
+  if (!has(dir)) return saveState(st);
+  const files = fs.readdirSync(dir).filter((f) => f.endsWith('.md'));
+  for (const f of files) {
+    const p = path.join(dir, f), fm = parseFm(read(p)) || {}, mt = fs.statSync(p).mtimeMs;
+    st.words.push([String(fm.term || f.slice(0, -3)), Number(fm.level || 0), Number(fm.streak || 0), String(fm.due || '')]);
+    if (mt > st.newest) st.newest = mt;
+  }
+  st.n = files.length;
+  if (!Object.keys(st.notes).length) st.notes = lg.note;
+  st.audio = Object.assign(lg.audio, st.audio);                 // 日志补空缺，state 里的更新覆盖它
+  st.senses = Object.assign(lg.sense, st.senses);
+  return saveState(st);
+}
+function state(check = true) {
+  let st = null; try { st = JSON.parse(read(stateFile())); } catch { /* 没有 */ }
+  if (!st || !Array.isArray(st.words)) return rebuild();
+  if (!check) return st;
+  const dir = d(SUB.word); if (!has(dir)) return st;
+  const files = fs.readdirSync(dir).filter((x) => x.endsWith('.md'));
+  let newest = 0; for (const x of files) { const mt = fs.statSync(path.join(dir, x)).mtimeMs; if (mt > newest) newest = mt; }
+  return st.n === files.length && st.newest === newest ? st : rebuild();
+}
+function patchWord(st, term, nx, file) {
+  const i = st.words.findIndex((w) => w[0] === term), row = [term, nx.level, nx.streak, nx.due];
+  if (i >= 0) st.words[i] = row; else { st.words.push(row); st.n = st.words.length; }
+  if (file && has(file)) { const mt = fs.statSync(file).mtimeMs; if (mt > st.newest) st.newest = mt; }
+  return saveState(st);
+}
+function next(level, streak, rating) { const r = LVL[rating], s = r >= 2 ? Math.min(Number(streak || 0) + 1, 4) : 0, t = STEP[rating]; return { level: r, streak: s, due: addDays(day(), t[Math.min(s, t.length - 1)]) }; }
+
+// ---------- 卡片 ----------
+const cardFile = (n) => d(SUB.cards, `${n}.json`), byHash = (k) => (a, b) => h32(a + k) - h32(b + k);
+function json(n) { try { const j = JSON.parse(read(cardFile(n))); return Array.isArray(j.cards) ? j.cards : []; } catch { return []; } }
+/** 选项打乱：正确答案不一定在第几个，刷新也不泄漏 */
+function mix(id, options, answer) {
+  const right = options[answer], others = options.filter((_, i) => i !== answer).sort(byHash(id)), slot = h32(id) % options.length, out = [];
+  for (let i = 0, k = 0; i < options.length; i++) out.push(i === slot ? right : others[k++]);
+  return { options: out, answer: slot };
+}
+/** 阅读 / 听力 / 口语：题卡 + 手动加词 + 错题卡 + 辨析卡；选项在内存里打乱，刷新也不泄漏答案 */
+function stock(ability) {
+  const raw = [];
+  for (const c of json(ability)) if (c && (!c.ability || c.ability === ability)) raw.push(Object.assign({}, c, { from: 'card' }));
+  for (const c of json('custom')) if (!c.ability || c.ability === ability) raw.push(Object.assign({}, c, { from: 'word', custom: true }));
+  if (ability === 'reading') {
+    for (const c of json('mined')) if (c.ability === 'reading') raw.push(Object.assign({}, c, { from: 'note' }));
+    for (const c of json('rel')) raw.push(Object.assign({}, c, { from: 'drill' }));     // 辨析卡：走 notes 段，不占词卡进度
+  }
+  return raw.map((c) => {
+    const kind = /^cloze/.test(String(c.type || '')) ? 'cloze' : c.audio ? 'listen' : Array.isArray(c.options) ? 'choice' : 'output';
+    if (!Array.isArray(c.options) || typeof c.answer !== 'number') return Object.assign({ kind }, c);
+    return Object.assign({ kind }, c, mix(`${ability}|${c.id || c.term}`, c.options, c.answer));
+  });
+}
+
+// ---------- mine：错题 → 卡片 ----------
+function walkMd(dir, want) {
+  if (!has(dir)) return [];
+  const out = [];
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) { if (!/^[._]/.test(e.name)) out.push(...walkMd(p, want)); } else if (e.name.endsWith('.md') && want(e.name)) out.push(p); }
+  return out;
+}
+function block(body, name) {
+  const m = new RegExp(`(?:^|\\n)[ \\t]*(?:[-*][ \\t]*)?\\*{0,2}${name}\\*{0,2}[ \\t]*[：:][ \\t]*([\\s\\S]*?)(?=\\n[ \\t]*\\n|\\n[ \\t]*(?:[-*]|\\*\\*|#{2,})|$)`).exec(body);
+  return m ? strip(m[1]).replace(/\s*\n\s*/g, ' ') : '';
+}
+function mineMistakes(file) {
+  const text = read(file), title = strip((/^# (.+)$/m.exec(text) || [])[1] || '').replace(/^阅读错题\s*·\s*/, ''), parts = text.split(/^## (Q\d+)\s*$/m), rows = [];
+  for (let i = 1; i < parts.length; i += 2) {
+    const body = parts[i + 1] || '', stem = block(body, '题目'), right = block(body, '正确答案');
+    if (stem && right) rows.push({ qid: parts[i], right, stem: stem.replace(/\(\s*[A-Za-z][\w'-]*\s*\/\s*[A-Za-z][\w'-]*\s*\)/g, '').replace(/\s{2,}/g, ' ').trim(), raw: block(body, '原文'), mine: block(body, '我的答案'), why: block(body, '错因') });
+  }
+  const base = path.basename(file, '.md');
+  return rows.map((r) => {
+    const opts = [r.right];
+    if (r.mine && r.mine !== r.right) opts.push(r.mine);
+    for (const o of rows) { if (opts.length >= 4) break; if (!opts.includes(o.right)) opts.push(o.right); }
+    return {
+      id: `read-${base}-${r.qid}`, kind: 'choice', ability: 'reading', title, where: `${title} · ${r.qid}`, stem: r.stem, options: opts, answer: 0,
+      reveal: { 原文: r.raw, ...(r.why ? { 错因: r.why } : {}), ...(r.mine && r.mine !== r.right ? { 我当时填的: r.mine } : {}) },
+      word: r.right.toLowerCase().replace(/[^a-z]/g, ''), src: `阅读/${base}`,
+    };
+  });
+}
+/** 词卡里的「[[X]]（区别：…）」→ 辨析卡：句子挖空，选项是这个词和它的近义 / 易混词本身 */
+/** 干扰项最好同词性：随机抓个 musician 去干扰 academic，一眼就排除，练不出东西 */
+const KINDX = [[/ly$/, 'adv'], [/(tion|sion|ment|ness|ity|ance|ence|ism|ship|age|ery|ist|or|er|ure|cy|dom|hood|ics|ology)$/, 'n'], [/(ate|ify|ize|ise|en)$/, 'v'], [/(ous|ful|ive|able|ible|al|ic|ent|ant|ary|less|ish)$/, 'adj']];
+const kindOf = (w) => (KINDX.find(([re]) => re.test(String(w))) || [0, ''])[1] || 'x';
+function relCards() {
+  const out = [], pool = state(false).words.map((w) => w[0]), idx = sampleIdx(), clean = (s) => one(s).replace(/[。；;，,\s]+$/, '');
+  for (const f of walkMd(d(SUB.word), (n) => n.endsWith('.md'))) {
+    const t = read(f), term = one((parseFm(t) || {}).term || path.basename(f, '.md')), rel = relOf(term);
+    const ex = field(t, '主例句') || idx.get(term) || '';                       // 词卡没写主例句，就用它在卡片里的那句
+    if (!ex || !rel.length || CJK.test(ex) || !part(term).test(ex)) continue;
+    const k = kindOf(term), okW = (w) => w !== term && !rel.some((x) => x.w === w);
+    const same = pool.filter((w) => okW(w) && kindOf(w) === k).sort(byHash(term)), other = pool.filter((w) => okW(w) && kindOf(w) !== k).sort(byHash(term));
+    const fill = [...same, ...other].slice(0, 3 - rel.length);
+    out.push({ id: `r-${term}`, term, ability: 'reading', kind: 'choice', stem: ex.replace(part(term), MASK), question: '这句里该用哪一个？', options: [term, ...rel.map((x) => x.w), ...fill], answer: 0, reveal: { 区别: rel.map((x) => `${x.w}：${clean(x.why)}`).join('；'), 原句: ex }, sample: ex, zh: meta(term).zh });
+  }
+  return out;
+}
+function cmdMine(o) {
+  const cards = [], seen = new Set();
+  for (const f of walkMd(d('阅读'), (n) => /错题/.test(n))) for (const c of mineMistakes(f)) if (!seen.has(c.id)) { seen.add(c.id); cards.push(c); }
+  let rel = [];
+  try { rel = relCards(); } catch (e) { if (!o.quiet) console.warn(`  ⚠ 辨析卡跳过：${e.message}`); }
+  if (!o.dryRun) {
+    put(cardFile('mined'), JSON.stringify({ generated: day(), cards }, null, 1) + '\n');
+    put(cardFile('rel'), JSON.stringify({ generated: day(), cards: rel }, null, 1) + '\n');
+  }
+  if (!o.quiet) console.log(`错题 → 题卡 ${cards.length} 张；辨析 → ${rel.length} 张`);
+  return cards.length;
+}
+
+// ---------- 写作：从笔记里挖句型与例句 ----------
+/** 笔记固定写法：`### 1. Increase（增加）` + 中文说明行 + `> 句子 **目标词** 句子`；句型行是 `① **... dropped dramatically ...** → 中文` */
+function noteDrills() {
+  const out = [], TERM = /^[A-Za-z][A-Za-z'’-]*(?: [A-Za-z][A-Za-z'’-]*)?$/;
+  const english = (s) => !CJK.test(s) && (s.match(/[A-Za-z]{2,}/g) || []).length >= 5;   // 只要整句英文的例句，中文讲义和 💡 提示不要
+  for (const f of [...walkMd(d(SUB.wr), (n) => /\.md$/.test(n)), ...walkMd(d(SUB.sp), (n) => /\.md$/.test(n))]) {
+    const text = read(f), file = rel(f), title = one((/^# (.+)$/m.exec(text) || [])[1] || path.basename(f, '.md'));
+    for (const chunk of text.split(/\n(?=#{2,3} )/)) {
+      const head = one((/^#{2,3} (.+)$/m.exec(chunk) || [])[1] || ''), gloss = one((/[（(]([^）)]*[\u4e00-\u9fa5][^）)]*)[）)]/.exec(head) || [])[1] || '');
+      const hint = gloss || one(chunk.split('\n').find((l) => CJK.test(l) && !/^[>#|!\-*\s💡⚠]/.test(l.trim()) && l.trim().length < 60) || '');
+      const base = { note: file, where: title, src: file, zh: hint };
+      for (const raw of chunk.split('\n')) {
+        const line = raw.trim(), m = /^>\s*(.*)$/.exec(line);
+        if (m) {
+          const s = one(strip(m[1])), b = /\*\*([^*]{2,40})\*\*/.exec(m[1]);
+          if (!b || !english(s) || s.length < 40 || s.length > 240 || m[1].indexOf('**') < 6) continue;
+          const term = one(b[1]);
+          if (!TERM.test(term) || !rx(term).test(s)) continue;
+          const id = `d-${b36(file + s)}`;
+          out.push(Object.assign({}, base, h32(file + s) % 2
+            ? { kind: 'fill', id, term, stem: s.replace(rx(term), MASK), answer: term, en: s, check: [term], prompt: hint || `填入那个词` }
+            : { kind: 'write', id, term, en: s, check: [term], prompt: hint || `用 ${term} 说一句` }, { reveal: { 参考句: s, 语境: hint } }));
+          continue;
+        }
+        const p = /^[①②③④⑤⑥⑦⑧⑨]\s*\*\*(.+?)\*\*\s*(?:→|->)?\s*(.*)$/.exec(line), pat = p && one(p[1]).replace(/^\.\.\.\s*|\s*\.\.\.$/g, ''), words = p && (pat.match(/[A-Za-z]{4,}/g) || []).map((x) => x.toLowerCase());
+        if (!p || CJK.test(pat) || words.length < 2) continue;
+        out.push(Object.assign({}, base, { kind: 'write', id: `p-${b36(file + pat)}`, term: pat, pattern: words, en: '', prompt: `句型 ${pat}　${one(p[2])}`.slice(0, 120), reveal: { 结构: one(p[2]), 出自: title } }));
+      }
+    }
+  }
+  return out;
+}
+/** 写作卡 = writing.json 的场景句 + 你自己笔记里抽出来的填空/造句 */
+const writingCards = () => [
+  ...json('writing').map((c) => ({ en: one(c.sample || ''), term: one(c.term), prompt: one(c.prompt), checks: c.checks }))
+    .filter((c) => c.en && c.term && rx(c.term).test(c.en))
+    .map((c) => ({ kind: 'write', from: 'drill', id: `w-${c.term}`, term: c.term, prompt: c.prompt || `用 ${c.term} 写一句`, en: c.en, check: [c.term], where: `场景 · ${c.term}`, src: `w-${c.term}`, reveal: { 参考句: c.en, ...(c.checks ? { 拼写: one(c.checks.spell), 搭配: one(c.checks.collocation) } : {}) } })),
+  ...noteDrills().map((c) => Object.assign({ from: 'drill', ability: 'writing' }, c)),
+];
+/** 旧词回炉：学过的词（level ≥ 1）用真实经历说一句 —— 语境一直在 obsidian 里滚 */
+function reuseCards(limit) {
+  const out = [];
+  for (const [term] of state(false).words.filter((w) => w[1] >= 1).sort(byHash(day()))) {
+    if (out.length >= limit) break;
+    const m = meta(term), sample = m.sample || sampleOf(term);
+    if (sample) out.push({ kind: 'write', from: 'reuse', id: `ru-${term}`, term, where: `旧词 · ${term}`, src: `ru-${term}`, zh: m.zh, links: m.links, prompt: `用 ${term} 说一件你自己的事（真事，不是造句）`, en: sample, check: [term], reveal: { 我学过的例句: sample } });
+  }
+  return out;
+}
+
+// ---------- 缺口 ----------
+function gapIndex() {
+  const idx = new Map(), dir = d(SUB.gap);
+  if (!has(dir)) return idx;
+  for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.md'))) { const fm = parseFm(read(path.join(dir, f))) || {}; if (fm.term) idx.set(String(fm.term), { zh: fm.zh || '', date: String(fm.date || '') }); }
+  return idx;
+}
+
+// ---------- 队列：笔记 / 到期 / 缺口 / 新词 轮转，同源不连着出 ----------
+function buildQueue(ability, limit) {
+  const st = state(), gap = gapIndex(), ws = wordState(st), audio = st.audio || {}, prog = st.notes || {}, idx = sampleIdx();
+  const b = { note: [], due: [], gap: [], new: [], reuse: [] };
+  const push = (why, c, row) => b[why].push(Object.assign({ c, key: c.id || c.term, why, src: c.src || c.where || c.id || c.term || why }, row));
+  if (ability === 'writing') {
+    const lv = (t) => Number((ws.get(t) || {}).level || 0), late = (x) => (x.due && x.due <= day() ? 0 : 1);
+    for (const c of reuseCards(6)) push('reuse', c, {});
+    for (const c of writingCards()) push('new', c, { due: String((prog[c.id] || {}).due || ''), level: Number((prog[c.id] || {}).level || 0) });
+    b.new.sort((x, y) => late(x) - late(y) || lv(x.c.term) - lv(y.c.term) || h32(day() + x.key) - h32(day() + y.key));
+    const A = b.new.filter((x) => x.c.kind === 'fill'), B = b.new.filter((x) => x.c.kind !== 'fill'), alt = [];
+    while (A.length || B.length) { if (A.length) alt.push(A.shift()); if (B.length) alt.push(B.shift()); }
+    b.new = alt;
+  } else {
+    let relN = 0;
+    for (const c0 of stock(ability)) {
+      const key0 = c0.id || c0.term;
+      if (!key0) continue;
+      if (c0.from === 'note' || c0.from === 'drill') {                  // 错题卡 / 辨析卡：进度在 notes 段，到期才出
+        if (c0.from === 'drill' && ++relN > 3) continue;                // 97 张辨析卡不能一轮全糊上来，每轮最多 3 张
+        const s = prog[key0] || {}, sdue = String(s.due || '');
+        if (!sdue || sdue <= day()) push('note', c0, { due: sdue, level: Number(s.level || 0), streak: Number(s.streak || 0) });
+        continue;
+      }
+      const term = String(c0.term || key0), w = ws.get(term);
+      if (!w) continue;
+      const sn = st.senses || {}, senses = ability === 'reading' && c0.kind === 'choice' && !c0.context && sensesOf(term).length > 1 ? sensesOf(term) : [], si = senses.length ? pickSense(term, senses.length, sn) : -1;
+      const c = si >= 0 ? senseCard(c0, term, senses, si) : c0, key = si >= 0 ? `s-${term}-${si}` : key0;
+      const row0 = si >= 0 ? (sn[key] || [0, 0, '']) : ability === 'listening' ? (audio[term] || [0, 0, '']) : [w.level, w.streak, w.due];
+      const [l, sk, du] = row0, row = { due: String(du || ''), level: l, streak: sk, term, senseIdx: si };
+      if (gap.has(term) && sk < 3) push('gap', c, row); else if (du && du <= day()) push('due', c, row); else if (!l && !du) push('new', c, row);
+    }
+    const byK = byHash('');
+    for (const [key, row] of Object.entries(st.senses || {})) {       // 义项自己到期了，就单独出，不等词卡到期（否则测过的义项永远轮不上）
+      if (!row.due || row.due > day()) continue;
+      const term = key.replace(/^s-(.*)-\d+$/, '$1'), i = Number(key.replace(/^.*-(\d+)$/, '$1')), senses = sensesOf(term);
+      if (!ws.has(term) || senses.length <= i) continue;
+      push('due', senseCard({ kind: 'choice', term, ability: 'reading' }, term, senses, i), { due: row.due, level: row.level, streak: row.streak, term, senseIdx: i });
+    }
+    b.note.sort((x, y) => (x.due || '0').localeCompare(y.due || '0'));
+    b.gap.sort((x, y) => x.streak - y.streak);
+    b.due.sort((x, y) => (x.due || '').localeCompare(y.due || '') || x.level - y.level);
+    b.new.sort((x, y) => (x.c.custom ? 0 : 1) - (y.c.custom ? 0 : 1) || byK(x.key, y.key));
+  }
+  const order = ability === 'writing' ? ['reuse', 'new'] : ['note', 'due', 'gap', 'new', 'note', 'due', 'new'], out = [], seen = new Set();
+  let last = '';
+  while (out.length < limit) {
+    let got = false;
+    for (const k of order) {
+      const arr = b[k];
+      if (!arr.length) continue;
+      let i = 0;
+      while (i < arr.length && arr[i].src === last) i++;            // 同一篇 / 同一个词不连着出
+      if (i >= arr.length) continue;
+      const x = arr.splice(i, 1)[0];
+      if (seen.has(x.key)) continue;                                  // 义项卡可能两边都推到（词卡到期 + 义项到期），只留一张
+      seen.add(x.key); out.push(x); last = x.src; got = true;
+      if (out.length >= limit) break;
+    }
+    if (!got) break;
+  }
+  return out.map((r) => {
+    const c = r.c, term = c.term || c.word || '', m = meta(term || c.word);
+    return Object.assign({}, c, {
+      id: r.key, term, why: r.why, due: r.due || '', level: r.level || 0, streak: r.streak || 0,
+      from: r.senseIdx >= 0 ? 'sense' : c.from, senseIdx: r.senseIdx >= 0 ? r.senseIdx : undefined,
+      gapZh: r.why === 'gap' ? (gap.get(r.term) || {}).zh || '' : '', zh: c.zh || m.zh, links: c.links || m.links, sample: sampleFor(c, term, idx),
+    });
+  });
+}
+function todayCount(ability) {
+  const f = d(SUB.log, `review-${day().slice(0, 7)}.jsonl`);
+  if (!has(f)) return 0;
+  let n = 0;
+  for (const l of read(f).split('\n')) { if (!l.trim()) continue; try { const r = JSON.parse(l); if (String(r.ts || '').slice(0, 10) === day() && (!ability || r.ability === ability)) n++; } catch { /* 坏行 */ } }
+  return n;
+}
+
+// ---------- 写一笔 ----------
+const logFile = () => d(SUB.log, `review-${day().slice(0, 7)}.jsonl`);
+const SEG = { note: 'notes', drill: 'notes', reuse: 'notes', sense: 'senses' };   // 这几种进度只能放 state，md 里没有位置
+function record(b) {
+  const rating = String(b.rating || '').toLowerCase();
+  if (!RATES.includes(rating)) throw new Error('rating 只能是 again / hard / good / easy');
+  const ability = KINDS.includes(String(b.ability)) ? b.ability : 'reading', st = state(false), ts = `${day()}T${clock()}`;
+  const id = String(b.cardId || '').trim(), term = String(b.wordId || b.term || '').trim(), seg = SEG[b.from];
+  let rec;
+  if (seg) {
+    if (!id) throw new Error('缺 cardId');
+    const cur = (st[seg] = st[seg] || {})[id] || {}, nx = next(cur.level, cur.streak, rating);
+    st[seg][id] = { level: nx.level, streak: nx.streak, due: nx.due, last: day(), ability };
+    saveState(st);
+    rec = { ts, cardId: id, ability, rating, level: nx.level, streak: nx.streak, due: nx.due };
+    if (b.from === 'sense') rec.term = term || id.replace(/^s-(.*)-\d+$/, '$1');
+  } else {
+    if (!term || /[\\/]|\.\./.test(term) || !has(wfile(term))) throw new Error(`找不到词卡 ${term}`);
+    if (ability === 'listening') {                                       // 听力单开一条曲线，不动词卡 md
+      st.audio = st.audio || {};
+      const [l0, s0] = st.audio[term] || [0, 0, ''], nx = next(l0, s0, rating);
+      st.audio[term] = [nx.level, nx.streak, nx.due]; saveState(st);
+      rec = { ts, term, ability, rating, level: nx.level, streak: nx.streak, due: nx.due };
+    } else {
+      const text = read(wfile(term)), fm = parseFm(text) || {}, nx = next(fm.level, fm.streak, rating);
+      put(wfile(term), writeFm(text, { level: nx.level, streak: nx.streak, due: nx.due, last: day() }));
+      patchWord(st, term, nx, wfile(term));
+      rec = { ts, term, ability, rating, level: nx.level, streak: nx.streak, due: nx.due };
+    }
+  }
+  fs.appendFileSync(logFile(), JSON.stringify(rec) + '\n', 'utf8');
+  return rec;
+}
+
+// ---------- 加词：释义 / 例句 / 双链一次配齐 ----------
+const SAFE = /[\\/:*?"<>|\[\]#^]/, safeTerm = (t) => { const s = one(t); return !s || s.length > 60 || SAFE.test(s) || s.startsWith('.') ? '' : s; };
+function linkTargets(term, ex) {                                // 例句里出现的、库里已有的词 = 天然的联系
+  const known = new Set(state(false).words.map((w) => w[0])), out = [];
+  for (const w of String(ex).toLowerCase().match(/[a-z][a-z'-]{2,}/g) || []) if (w !== term.toLowerCase() && known.has(w) && !out.includes(w)) out.push(w);
+  return out.slice(0, 5);
+}
+function blankNote(tpl, term, zh, ex) {                         // 模板是「空值行」，不是 {{ }} 占位符
+  const M = { term: `term: ${yamlVal(term)}`, priority: 'priority: scene', source: 'source: 手动加词', my_example: `my_example: ${yamlVal(ex)}`, '核心义': `**核心义**：${zh}`, '主例句': `**主例句**：${ex}`, '{{term}}': `# ${term}` };
+  return tpl.split(/\r?\n/).map((line) => {
+    const k = /^(\w+):/.exec(line) || /^\*\*(核心义|主例句)\*\*[：:]/.exec(line) || /^# (\{\{term\}\})/.exec(line);
+    return k ? M[k[1]] || line : line;
+  }).join('\n');
+}
+/** 选项里只放中文；词太长就取第一个义项，别把一整行释义塞进按钮 */
+const short = (zh) => String(zh || '').split(/[；;（(/]/)[0].trim().slice(0, 14) || String(zh || '').slice(0, 14);
+function poolZh(ability, zh, n, term) {
+  const seen = new Set([zh, short(zh), ...(term ? sensesOf(term) : [])]), out = [];
+  const take = (v) => { const s = short(v); if (s && !seen.has(s) && out.length < n) { seen.add(s); out.push(s); } };
+  for (const r of term ? relOf(term) : []) take(meta(r.w).zh);                     // 先拿有双链关系的词：越像答案越能考出区别
+  for (const c of [...json(ability), ...json('custom')]) { if (out.length >= n) break; const v = Array.isArray(c.options) && typeof c.answer === 'number' ? c.options[c.answer] : ''; if (v) take(v); }
+  if (out.length < n) for (const [t] of state(false).words.slice(0, 400)) { if (out.length >= n) break; take(meta(t).zh); }   // 池子不够就读几张词卡的核心义
+  while (out.length < n) out.push(`另一个意思（${out.length + 1}）`);
+  return out.slice(0, n);
+}
+/** 一张词卡的关系网络：[[X]]（区别：…）—— 近义 / 易混 / 词族都在这里 */
+function relOf(term) {
+  if (!term || !has(wfile(term))) return [];
+  const seg = read(wfile(term)).split(/^## /m).find((s) => /^关系/.test(s)) || '';
+  return [...seg.matchAll(/\[\[([^\]|#]+)\]\]\s*（区别[：:]\s*([^）]*)/g)].map((m) => ({ w: one(m[1]), why: one(m[2]) })).filter((x) => x.w && x.w !== term && has(wfile(x.w))).slice(0, 2);
+}
+function addWord(b) {
+  const term = safeTerm(b.term);
+  if (!term) throw new Error('词不合法（不能带 / \\ : * ? " < > | # ^）');
+  const zh = one(b.zh) || meta(term).zh, ex = one(b.example) || sampleOf(term), ability = KINDS.includes(String(b.ability)) ? b.ability : 'reading', file = wfile(term);
+  if (!zh) throw new Error('缺中文释义：加词时填一个，或先把词卡的 **核心义** 写上');   // 没释义时选项会用英文词顶替，那张卡就废了
+  if (!has(file)) {
+    const tplFile = d(SUB.tpl, 'word.md');
+    put(file, blankNote(has(tplFile) ? read(tplFile) : ['---', 'term: ', 'priority: ', 'level: 0', 'streak: 0', 'due: ', '---', '', '# {{term}}', '', '**核心义**：', '**主例句**：', ''].join('\n'), term, zh, ex));
+  } else {
+    let text = read(file);
+    if (zh) text = /\*\*核心义\*\*[：:]/.test(text) ? text.replace(/(\*\*核心义\*\*[：:]\s*)(.*)/, (_m, a) => a + zh) : `${text.replace(/\s*$/, '')}\n\n**核心义**：${zh}\n`;
+    if (ex && !field(text, '主例句')) text = `${text.replace(/\s*$/, '')}\n**主例句**：${ex}\n`;
+    put(file, text);
+  }
+  const links = linkTargets(term, `${ex} ${zh}`);                // 正反各写一条，复习时顺着摸回旧词
+  if (links.length) {
+    sec(file, '关系网络（自动建立）', links.map((w) => `- 例句同现：[[${w}]]`));
+    for (const w of links) if (has(wfile(w)) && !read(wfile(w)).includes(`[[${term}]]`)) sec(wfile(w), '关系网络（自动建立）', [`- 反向关联：[[${term}]]（例句同现）`]);
+  }
+  const cards = json('custom').filter((c) => !(c.term === term && (c.ability || 'reading') === ability));
+  cards.push({ term, ability, senseId: 'custom', source: '加词', zh: short(zh), question: `${term} 的意思是：`, options: [short(zh), ...poolZh(ability, zh, 3, term)], answer: 0, note: ex, links: links.slice(0, 4) });
+  put(cardFile('custom'), JSON.stringify({ cards }, null, 1) + '\n');
+  patchWord(state(false), term, { level: 0, streak: 0, due: '' }, file);
+  return { term, ability, zh, example: ex, links, file: rel(file) };
+}
+/** 收录：写作回原笔记（或 写作/我的造句），口语与对话进 口语/我的口语 */
+function collect(b) {
+  const ability = KINDS.includes(String(b.ability)) ? b.ability : 'writing', text = one(b.text), term = one(b.term);
+  if (!text) throw new Error('没内容');
+  const note = String(b.note || '').replace(/\\/g, '/'), ok = /^(写作|口语)\//.test(note) && !note.includes('..') && has(d(note));
+  const file = ok ? d(note) : d(`${ability === 'speaking' || b.ability === 'chat' ? `${SUB.sp}/我的口语` : `${SUB.wr}/我的造句`}/${day().slice(0, 7)}.md`);
+  return { ok: true, wrote: sec(file, '我的造句', [`- ${day()} ${term ? `用 ${term}：` : ''}${text}${b.better && b.better !== text ? `（改为：${b.better}）` : ''}`]), file: rel(file) };
+}
+
+// ---------- 优化：本地规则，不联网，立刻有反馈 ----------
+const ABBR = { "don't": 'do not', "can't": 'cannot', "won't": 'will not', "isn't": 'is not', "aren't": 'are not', "doesn't": 'does not', "didn't": 'did not', "it's": 'it is' };
+const FIX = [
+  [/\bvery (like|love|enjoy|want|need|hope)\b/gi, (m, v) => `really ${v}`, 'very 不直接修饰动词：really / … very much'],
+  [/\baccording to me\b/gi, () => 'in my opinion', '「据我看来」是 in my opinion / from my point of view'],
+  [/\bdiscuss(ed|es|ing)? about\b/gi, (m, v) => `discuss${v || ''}`, 'discuss 及物，不加 about'],
+  [/\b(emphasi[sz]e[ds]?) on\b/gi, (m, v) => v, 'emphasize 及物，不加 on'],
+  [/\b(informations|advices|equipments|researches|furnitures|homeworks|knowledges)\b/gi, (m, w) => w.replace(/(s|es)$/, ''), '这些是不可数名词，没有复数'],
+  [/\bmake (a )?progress\b/gi, () => 'make progress', 'progress 不可数：make progress'],
+  [/\bpay (more )?attention on\b/gi, (m, v) => `pay ${v || ''}attention to`, 'pay attention to'],
+  [/\bdepend(s|ed|ing)? of\b/gi, (m, v) => `depend${v || ''} on`, 'depend on'],
+  [/\bbe (consisted|composed) of\b/gi, (m, w) => `${w} of`, 'consist / compose 不用被动'],
+  [/\bthere (have|has)\b/gi, () => 'there are', '「有」用 there is / are'],
+  [/\bthere (are|were) (a great deal of|much|little|a little|a lot of)\b/gi, (m, v, w) => `there ${v === 'are' ? 'is' : 'was'} ${w}`, '不可数名词前用 there is'],
+  [/\bpeople (is|was)\b/gi, (m, v) => `people ${v === 'is' ? 'are' : 'were'}`, 'people 是复数'],
+  [/\b(everyone|everybody) (are|were)\b/gi, (m, w, v) => `${w} ${v === 'are' ? 'is' : 'was'}`, 'everyone 视为单数'],
+  [/\b(although|though)\b\s+([^.!?,]{3,}?),?\s+but\b/gi, (m, w, rest) => `${w} ${rest},`, 'although 与 but 不能同句'],
+  [/\bbecause\b\s+([^.!?,]{3,}?),?\s+so\b/gi, (m, rest) => `because ${rest},`, 'because 与 so 不能同句'],
+  [/\bin the nowadays\b/gi, () => 'nowadays', 'nowadays 前面不加 in the'],
+  [/\ba lot of\b(?:\s+([A-Za-z-]+))?/gi, (m, w) => (PRON.includes(String(w).toLowerCase()) ? `many of${w ? ' ' + w : ''}` : uncount(w) ? `a great deal of${w ? ' ' + w : ''}` : `many${w ? ' ' + w : ''}`), '书面里换 many (of) / a great deal of'],
+  [/\betc\.?/gi, () => '', 'etc. 不在雅思作文里用，写完整'],
+  [/\bmore and more\b(?:\s+([A-Za-z-]+))?/gi, (m, w) => (!w ? 'increasingly' : adj(w) ? `increasingly ${w}` : uncount(w) ? `increasing ${w}` : `an increasing number of ${w}`), '换 increasingly（修饰形容词）/ an increasing number of（修饰名词）'],
+  [/\b(many|most|some|few|both|none) of (them|us|you|these|those|[A-Za-z-]+s) (is|was)\b/gi, (m, a, b, v) => `${a} of ${b} ${v === 'is' ? 'are' : 'were'}`, '… of + 复数，谓语用复数'],
+  [/\bthe number of ((?:[A-Za-z'-]+ ){0,4}?)(are|were|have)\b/gi, (m, w, v) => `the number of ${w}${v === 'have' ? 'has' : v === 'are' ? 'is' : 'was'}`, 'the number of … 谓语用单数'],
+  [/\ba number of ((?:[A-Za-z'-]+ ){0,4}?)(is|was|has)\b/gi, (m, w, v) => `a number of ${w}${v === 'has' ? 'have' : v === 'is' ? 'are' : 'were'}`, 'a number of … 谓语用复数'],
+  [/\b(don't|can't|won't|isn't|aren't|doesn't|didn't|it's)\b/gi, (m) => ABBR[m.toLowerCase()], '作文里不用缩写'],
+];
+const UNCOUNT = 'information money time water work research evidence traffic pollution progress land food energy news advice knowledge equipment homework furniture weather education transport housing unemployment',
+  ADJ = 'aware important popular common difficult expensive likely concerned interested reliant severe serious frequent competitive efficient affordable accessible crowded healthy harmful beneficial dangerous',
+  PRON = 'them us you it him her me these those their his its our',
+  uncount = (w) => !!w && UNCOUNT.split(' ').includes(String(w).toLowerCase()),
+  adj = (w) => !!w && (ADJ.split(' ').includes(String(w).toLowerCase()) || /(ed|ing|ous|ful|ive|able|ible|al|ic|ent|ant|ly)$/i.test(w));
+function polish(b) {
+  const t = one(b.text), term = one(b.term), issues = [];
+  if (!t) throw new Error('没内容');
+  let better = t;
+  const cn = t.match(/[\u4e00-\u9fa5]+/g), n = t.split(/\s+/).length;
+  if (cn) issues.push({ bad: cn.slice(0, 3).join(' '), msg: '有中文：先换成英文；换不出的那个词就是缺口', fix: '' });
+  for (const [re, fix, msg] of FIX) {
+    const m = new RegExp(re.source, re.flags.replace('g', '')).exec(t);   // 带 g 的 match 拿不到分组
+    if (!m) continue;
+    issues.push({ bad: m[0], msg, fix: typeof fix === 'function' ? fix(...m) : fix });
+    better = better.replace(re, fix);
+  }
+  if (n < 6) issues.push({ bad: `${n} 个词`, msg: '太短：补一个原因或一个例子', fix: '' });
+  if (!/[.?!]$/.test(t)) issues.push({ bad: '句末', msg: '补标点', fix: `${t}.` });
+  if (/^[a-z]/.test(t)) issues.push({ bad: t.slice(0, 10), msg: '句首大写', fix: t[0].toUpperCase() + t.slice(1) });
+  if (term && !part(term).test(t)) issues.push({ bad: term, msg: `没用上 ${term}`, fix: '' });
+  better = better.replace(/ {2,}/g, ' ').replace(/\s+([.,!?])/g, '$1').trim();
+  better = better.charAt(0).toUpperCase() + better.slice(1);          // 规则里的替换会把句首改成小写，最后统一补回
+  if (better && !/[.?!]$/.test(better)) better += '.';
+  return { ok: true, issues, better: better === t ? '' : better, words: n };
+}
+
+// ---------- speak：口语转写 → 词卡 / 缺口 / 口语卡 / 台账 ----------
+function wordNote(tpl, term, x, date) {
+  const zh = one(x.zh), said = one(x.said), reg = ['formal', 'neutral', 'colloquial'].includes(x.register) ? x.register : 'neutral';
+  const FM = { term: `term: ${yamlVal(term)}`, priority: 'priority: scene', source: `source: 口语 ${date}`, my_example: `my_example: ${yamlVal(said)}` };
+  const BODY = [
+    [/^\*\*核心义\*\*[：:]/, `**核心义**：${zh ? `${zh}（口语里想不起，用中文带过）` : ''}`],
+    [/^\*\*主例句\*\*[：:]/, `**主例句**：${one(x.sample)}`],
+    [/^\*\*语域\*\*[：:]/, `**语域**：${reg}`],
+    [/^- 原句 \/ 场景[：:]/, `- 原句 / 场景：${said || '（转写稿里卡住的那句）'}`],
+    [/^- 我为什么会搞错[：:]/, `- 我为什么会搞错：${one(x.why) || `想不起 ${term}，只能用「${zh || '…'}」带过去`}`],
+  ];
+  return tpl.split(/\r?\n/).map((line) => {
+    const k = /^([a-z_]+):/.exec(line);
+    if (k && FM[k[1]]) return FM[k[1]];
+    const hit = BODY.find(([re]) => re.test(line));
+    return hit ? hit[1] : line;
+  }).join('\n').split('{{term}}').join(term);
+}
+const gapNote = (term, x, date) => ['---', 'tags: [vocab-gap]', `term: ${yamlVal(term)}`, `date: ${date}`, `zh: ${yamlVal(one(x.zh))}`, '---', '',
+  `# 说不上来：${term}`, '', `- 当时想说：**${one(x.zh) || '（空）'}**`,
+  `- 我说出口的：${x.said ? '`' + one(x.said) + '`' : '（只有中文，没说出英文）'}`,
+  `- 该用的词：\`${term}\`${x.sample ? ' → `' + one(x.sample) + '`' : ''}`,
+  `- 绕路备用：${one(x.paraphrase) || '（待补）'}`, `- 触发场景：${one(x.prompt) || '（待补）'}`, `- 词卡：[[${term}]]`, ''].join('\n');
+function cmdSpeak(o) {
+  const date = o.date || day();
+  let b;
+  try { b = JSON.parse(o.in ? read(path.resolve(V, o.in)) : fs.readFileSync(0, 'utf8')); }
+  catch (e) { throw new Error(`诊断 JSON 非法：${e.message}`); }
+  const gaps = (b.gaps || []).filter((g) => safeTerm(g.en || g.term)), tplFile = d(SUB.tpl, 'word.md');
+  if (!has(tplFile)) throw new Error('缺 _系统/templates/word.md');
+  const tpl = read(tplFile), made = [], reused = [], carded = [], skipped = [], rated = [];
+  for (const g of gaps) {
+    const term = safeTerm(g.en || g.term), file = wfile(term);
+    if (!has(file)) { put(file, wordNote(tpl, term, g, date)); made.push(term); }
+    else { reused.push(term); sec(file, '口语卡壳（自动追加）', [`- ${date} · 想说「${one(g.zh) || '…'}」，说成 \`${one(g.said) || '（只有中文）'}\`${g.paraphrase ? `；说不出时用 ${one(g.paraphrase)}` : ''}`]); }
+    put(d(SUB.gap, `${term}-缺口.md`), gapNote(term, g, date));
+  }
+  const live = json('speaking');
+  for (const g of gaps) {
+    const term = safeTerm(g.en || g.term);
+    if (!one(g.prompt) || !one(g.sample) || !part(term).test(g.sample)) { skipped.push(term); continue; }
+    if (live.some((c) => c.term === term)) continue;
+    live.push({ term, type: 'speaking', ability: 'speaking', prompt: one(g.prompt), sample: one(g.sample), note: one(g.note) });
+    carded.push(term);
+  }
+  if (carded.length) put(cardFile('speaking'), JSON.stringify({ cards: live }, null, 1) + '\n');
+  for (const r of b.ratings || []) {
+    const term = safeTerm(r.term || r.wordId);
+    if (!term || !has(wfile(term))) continue;
+    try { record({ wordId: term, rating: r.rating, ability: 'speaking' }); rated.push(`${term}:${r.rating}`); } catch { /* 跳过 */ }
+  }
+  const ledger = d(SUB.log, 'speaking', `${date.slice(0, 7)} 口语台账.md`), mark = `<!-- ${h32(date + String(b.label || '') + String(b.transcript || ''))} -->`;
+  if (!has(ledger) || !read(ledger).includes(mark)) {
+    const L = has(ledger) ? [] : [`# ${date.slice(0, 7)} 口语台账`, '', '> 每次说完追加一块，旧块不改。', ''];
+    L.push(`## ${date.slice(5)} · ${String(b.label || '口语转写')}`, '');
+    if (b.transcript) L.push('**原话**', '', '```', String(b.transcript).trim(), '```', '');
+    if (gaps.length) L.push('**卡壳**', '', '| 想说的 | 该用的词 | 当时说成 |', '| --- | --- | --- |', ...gaps.map((g) => `| ${one(g.zh) || '—'} | [[${g.en || g.term}]] | ${one(g.said) || '—'} |`), '');
+    for (const [t, arr, k] of [['语法', b.grammar, 'fix'], ['更好地说', b.upgrades, 'better']]) {
+      if (!Array.isArray(arr) || !arr.length) continue;
+      L.push(`**${t}**`, '', ...arr.map((x) => `- ${one(x.said)} → **${one(x[k])}**${x.type || x.register ? `（${x.type || x.register}）` : ''}${x.note ? ` — ${x.note}` : ''}`), '');
+    }
+    put(ledger, [...L, mark, ''].join('\n') + '\n');
+  }
+  fs.appendFileSync(d(SUB.log, `speaking-${date.slice(0, 7)}.jsonl`), JSON.stringify({ date, label: b.label || '', gaps, grammar: b.grammar || [], upgrades: b.upgrades || [] }) + '\n', 'utf8');
+  console.log([`口语入库 ${date}`, `新建词卡 ${made.join(', ') || '—'}`, `已有词卡 ${reused.join(', ') || '—'}`, `缺口档案 ${gaps.length} 张`,
+    `口语卡   ${carded.join(', ') || '—'}${skipped.length ? `（缺 prompt/sample：${skipped.join(', ')}）` : ''}`,
+    ...(rated.length ? [`评分     ${rated.join(', ')}`] : []), `台账     ${rel(ledger)}`].join('\n'));
+}
+
+// ---------- 收件箱：离线补交 ----------
+function mergeInbox() {
+  const dir = d(SUB.inbox), done = d(SUB.log, 'synced'), files = has(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.jsonl')) : [];
+  let ok = 0, bad = 0;
+  for (const f of files) {
+    for (const l of read(path.join(dir, f)).split('\n')) { if (!l.trim()) continue; try { record(JSON.parse(l)); ok++; } catch { bad++; } }
+    fs.mkdirSync(done, { recursive: true });
+    fs.renameSync(path.join(dir, f), path.join(done, f));
+  }
+  if (files.length) console.log(`  并入 ${ok} 条离线记录${bad ? `，跳过 ${bad}` : ''}`);
+}
+
+// ---------- 云端（Supabase · 纯 fetch，不加任何依赖） ----------
+/** 配置在 _系统/config.json（不进 git）。真源永远是 md，这里只放可重建 / 只追加的东西。 */
+const CFG = () => d('_系统/config.json'), TOK = () => d('_系统/logs/.sb-token.json');
+function cfg() {
+  if (!has(CFG())) throw new Error('缺 _系统/config.json（照 config.example.json 填 url / anonKey / email / password）');
+  const c = JSON.parse(read(CFG()));
+  const miss = ['url', 'anonKey', 'email', 'password'].filter((k) => !c[k]);
+  if (miss.length) throw new Error(`config.json 缺 ${miss.join(' / ')}`);
+  return c;
+}
+async function token(c, force) {
+  let t = null; try { t = JSON.parse(read(TOK())); } catch { /* 没有 */ }
+  if (!force && t && t.access_token && t.exp > Date.now() + 6e4) return t.access_token;
+  const base = c.url.replace(/\/$/, '');
+  let r;
+  try { r = await fetch(`${base}/auth/v1/token?grant_type=password`, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: c.anonKey }, body: JSON.stringify({ email: c.email, password: c.password }) }); }
+  catch (e) { throw new Error(`连不上 ${base}（URL 拼错 / 项目暂停 / 网络不通）：${e.message}`); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(`登录失败(${r.status})：${j.error_description || j.msg || j.error || '检查邮箱密码，以及后台 Auth 是否开了 Email 登录'}`);
+  put(TOK(), JSON.stringify({ access_token: j.access_token, exp: Date.now() + (j.expires_in || 3600) * 1000 }));
+  return j.access_token;
+}
+async function sb(c, p, init = {}, retried) {
+  const t = await token(c), r = await fetch(`${c.url.replace(/\/$/, '')}/rest/v1/${p}`, Object.assign({}, init, { headers: Object.assign({ apikey: c.anonKey, Authorization: `Bearer ${t}`, 'Content-Type': 'application/json' }, init.headers || {}) }));
+  const txt = await r.text();
+  let j = null; try { j = txt ? JSON.parse(txt) : null; } catch { j = txt; }
+  if (r.status === 401 && !retried) { await token(c, true); return sb(c, p, init, true); }     // token 过期就换一张再来一次
+  if (!r.ok) throw new Error(`Supabase ${r.status}：${typeof j === 'string' ? j.slice(0, 160) : (j && (j.message || j.hint || j.details)) || ''}`);
+  return j;
+}
+const chunk = (a, n) => { const o = []; for (let i = 0; i < a.length; i += n) o.push(a.slice(i, i + n)); return o; };
+function allReviews() {
+  const dir = d(SUB.log), out = [];
+  if (!has(dir)) return out;
+  for (const f of fs.readdirSync(dir).filter((x) => /^review-\d{4}-\d{2}\.jsonl$/.test(x)).sort())
+    for (const l of read(path.join(dir, f)).split('\n')) {
+      if (!l.trim()) continue;
+      try { const r = JSON.parse(l); if (r.ts && r.rating) out.push(r); } catch { /* 坏行 */ }
+    }
+  return out;
+}
+const rowOf = (r, device) => ({
+  ts: new Date(String(r.ts).length <= 16 ? `${r.ts}:00` : r.ts).toISOString(), device,
+  card_id: r.cardId || null, term: r.term || r.wordId || null, ability: r.ability || 'reading', rating: r.rating,
+  level: Number(r.level || 0), streak: Number(r.streak || 0), due: r.due || null, src: r.from || null,
+  dedupe: `${r.ts}|${r.cardId || r.term || r.wordId || ''}|${r.ability || 'reading'}`,
+});
+/** 上行一行索引 = 读一次 md 拿全（2615 张卡，能少开一次文件就少开一次） */
+function cardRow([term, l, sk, du]) {
+  const t = has(wfile(term)) ? read(wfile(term)) : '', fm = (parseFm(t) || {}), zh = field(t, '核心义').slice(0, 90);
+  const seg = t.split(/^## /m).find((s) => /^关系/.test(s)) || '';
+  const links = [...seg.matchAll(/\[\[([^\]|#]+)\]\]\s*（区别[：:]\s*([^）]*)/g)].map((m) => ({ w: one(m[1]), why: one(m[2]) })).filter((x) => x.w && x.w !== term && has(wfile(x.w))).slice(0, 2);
+  return { term, zh, senses: sensesOfZh(zh), sample: field(t, '主例句') || one(fm.my_example) || '', links, cluster: String(fm.cluster || ''), level: l, streak: sk, due: du || null, updated_at: new Date().toISOString() };
+}
+
+/** sync：日志上行（幂等）+ 词卡索引上行 + 手机待合并队列下行。md 一个字节都不动，除非合并 pending 时该写。 */
+async function cmdSync(o) {
+  if (o.selftest) {                                              // 不连网：只看本地准备好了没
+    const t0 = Date.now(), revs = allReviews(), st = state(), rows = st.words.map(cardRow), wz = rows.filter((r) => r.zh);
+    console.log([`自检（不连网 · ${Date.now() - t0}ms）`, `  日志   ${revs.length} 行`,
+      `  词卡   ${st.words.length} 张，有释义 ${wz.length} 张（没释义的不上行）`,
+      `  例句   ${rows.filter((r) => r.sample).length} 张 · 关系词 ${rows.filter((r) => r.links.length).length} 张 · 多义项 ${rows.filter((r) => r.senses.length > 1).length} 张`,
+      `  样例   ${JSON.stringify(wz.find((r) => r.links.length) || wz[0] || {}).slice(0, 260)}`].join('\n'));
+    return { selftest: true, reviews: revs.length, cards: wz.length };
+  }
+  const c = cfg(), device = String(o.device || 'local'), st = state();
+  const dry = !!o.dryRun, say = (s) => console.log(s);
+  say(`→ ${c.url}  ·  device=${device}${dry ? '  (dry-run 不写)' : ''}`);
+  if (dry) {
+    say(`  日志 ${allReviews().length} 行 · 词卡 ${st.words.length} 张 · 待合并 ${(await sb(c, 'vocab_pending?merged_at=is.null&select=id&limit=500')).length} 条`);
+    return { dryRun: true };
+  }
+  const revs = allReviews(), batches = chunk(revs, 200);
+  let up = 0;
+  for (const b of batches) {
+    await sb(c, 'vocab_reviews?on_conflict=uid,dedupe', { method: 'POST', headers: { Prefer: 'resolution=ignore-duplicates,return=minimal' }, body: JSON.stringify(b.map((r) => rowOf(r, device))) });
+    up += b.length; if (batches.length > 1) process.stdout.write(`\r  日志 ↑ ${up}/${revs.length}`);
+  }
+  say(`  日志 ↑ ${revs.length} 行（已存在的自动跳过）`);
+  const rows = st.words.map(cardRow).filter((r) => r.zh), cb = chunk(rows, 200);
+  let cu = 0;
+  for (const b of cb) { await sb(c, 'vocab_cards?on_conflict=uid,term', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(b) }); cu += b.length; }
+  say(`  词卡 ↑ ${cu} 张（没写核心义的 ${st.words.length - cu} 张跳过）`);
+  const pend = await sb(c, 'vocab_pending?merged_at=is.null&order=created_at.asc&limit=300');
+  let merged = 0, bad = 0; const okIds = [];
+  for (const row of pend) {
+    const items = (row.payload && row.payload.batch) || (row.payload ? [row.payload] : []);
+    try { for (const it of items) record(it); okIds.push(row.id); merged += items.length; } catch (e) { bad++; console.warn(`  ⚠ pending#${row.id} 合并失败：${e.message}`); }
+  }
+  if (okIds.length) await sb(c, `vocab_pending?id=in.(${okIds.join(',')})`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ merged_at: new Date().toISOString() }) });
+  say(`  待合并 ↓ ${pend.length} 条 → 写回本地 ${merged} 次评分${bad ? `（失败 ${bad}）` : ''}`);
+  say('✓ 同步完成。md 只在合并 pending 时被追加，其它一律没动。');
+  return { pushed: revs.length, cards: cu, pending: pend.length, merged };
+}
+
+// ---------- serve ----------
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
+const lanUrl = (port) => {
+  for (const list of Object.values(os.networkInterfaces())) for (const a of list || []) if (a.family === 'IPv4' && !a.internal) return `http://${a.address}:${port}`;
+  return `http://localhost:${port}`;
+};
+function cmdServe(o) {
+  const port = Number(o.port || 8787), limit = Number(o.limit || 30), APP = d(SUB.app);
+  try { cmdMine({ quiet: true }); } catch (e) { console.warn(`  ⚠ 抽卡跳过：${e.message}`); }
+  try { mergeInbox(); } catch (e) { console.warn(`  ⚠ 并入跳过：${e.message}`); }
+  state();
+  const send = (res, code, body, type = 'application/json; charset=utf-8') => { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' }); res.end(body); };
+  const out = (res, code, obj) => send(res, code, JSON.stringify(obj));
+  const bodyIn = (req, cb) => {
+    let raw = '';
+    req.on('data', (c) => { raw += c; if (raw.length > 2e5) req.destroy(); });
+    req.on('end', () => { try { cb(JSON.parse(raw || '{}')); } catch (e) { cb(null, e); } });
+  };
+  const guard = (fn) => (b, res) => { try { return out(res, 200, fn(b)); } catch (e) { return out(res, 400, { ok: false, error: e.message }); } };
+  const POST = {
+    '/api/review': (b, res) => {
+      const items = Array.isArray(b.batch) ? b.batch : [b], done = [], fail = [];
+      for (const it of items) { try { done.push(record(it)); } catch (e) { fail.push(e.message); } }
+      if (done.length) console.log(`✓ ${done.length} 条${fail.length ? `（失败 ${fail.length}）` : ''}`);
+      return out(res, done.length ? 200 : 400, { ok: done.length > 0, n: done.length, records: done, fail });
+    },
+    '/api/add': guard((b) => Object.assign({ ok: true }, addWord(b))),
+    '/api/sentence': guard((b) => collect(Object.assign({ ability: 'writing' }, b))),
+    '/api/collect': guard(collect),
+    '/api/polish': guard(polish),
+    '/api/draft': (b, res) => {
+      const text = String((b || {}).text || '').trim();
+      if (!text) return out(res, 400, { ok: false, error: '没有内容' });
+      const name = `口语-${day()} ${clock().replace(':', '')}.md`;
+      put(d(SUB.inbox, name), `---\ntags: [speaking-draft]\ndate: ${day()}\n---\n\n${text}\n`);
+      return out(res, 200, { ok: true, file: `_系统/inbox/${name}` });
+    },
+  };
+  http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://x'), p = url.pathname;
+    try {
+      if (p === '/api/queue') {
+        const ability = url.searchParams.get('ability') || 'reading';
+        if (!KINDS.includes(ability)) return out(res, 400, { ok: false, error: 'ability 不合法' });
+        return out(res, 200, { ok: true, ability, net: lanUrl(port), done: todayCount(ability), queue: buildQueue(ability, limit) });
+      }
+      if (p === '/api/gaps') {
+        const list = [...gapIndex()].map(([term, g]) => ({ term, zh: g.zh, date: g.date })).sort((a, b) => b.date.localeCompare(a.date));
+        return out(res, 200, { ok: true, total: list.length, net: lanUrl(port), gaps: list.slice(0, 80) });
+      }
+      if (POST[p] && req.method === 'POST') return bodyIn(req, (b, err) => (err || !b ? out(res, 400, { ok: false, error: 'JSON 非法' }) : POST[p](b, res)));
+      const file = path.join(APP, path.normalize(p === '/' ? 'index.html' : p.replace(/^\/+/, '')));
+      if (!file.startsWith(APP)) return send(res, 403, 'forbidden', 'text/plain; charset=utf-8');
+      if (!has(file) || !fs.statSync(file).isFile()) return send(res, 404, 'not found', 'text/plain; charset=utf-8');
+      return send(res, 200, fs.readFileSync(file), MIME[path.extname(file)] || 'application/octet-stream');
+    } catch (e) { return out(res, 500, { ok: false, error: e.message }); }
+  }).listen(port, o.local ? '127.0.0.1' : '0.0.0.0', () => {
+    console.log(['════════════════════════════════', ` 电脑   http://localhost:${port}`, ` 手机   ${lanUrl(port)}   （同一个 wifi 直接输这个）`,
+      ` 卡片   ${KINDS.map((k) => `${k} ${k === 'writing' ? writingCards().length : stock(k).length}`).join(' · ')}`, ` 缺口   ${gapIndex().size} 个说不出来的词`, '════════════════════════════════'].join('\n'));
+    if (o.open) require('child_process').spawn('cmd', ['/c', 'start', '', `http://localhost:${port}`], { stdio: 'ignore' });
+  });
+}
+
+// ---------- 入口 ----------
+const CMDS = { mine: cmdMine, serve: cmdServe, speak: cmdSpeak, sync: cmdSync };
+function main(argv) {
+  const [cmd, ...rest] = argv;
+  if (!CMDS[cmd]) {
+    console.log(['用法: node vocab.js <mine|serve|speak|sync>', '  mine                      错题 / 关系词 → 卡片', '  serve  --port 8787 --limit 30 --local --open', '  sync   --device 笔记本 --dry-run      本地 ⇄ Supabase（日志上行 / 待合并下行）', '  speak  --in 诊断.json  --date 2026-12-05'].join('\n'));
+    process.exit(1);
+  }
+  const o = args(rest);
+  if (o.vault) V = path.resolve(String(o.vault));
+  const fail = (e) => { console.error(`✗ ${e.message}`); process.exit(1); };
+  try { const r = CMDS[cmd](o); if (r && typeof r.then === 'function') r.catch(fail); } catch (e) { fail(e); }
+}
+if (require.main === module) main(process.argv.slice(2));
+else module.exports = (cmd, argv = []) => main([cmd, ...argv, ...process.argv.slice(2)]);
