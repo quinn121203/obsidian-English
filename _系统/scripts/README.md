@@ -1,6 +1,6 @@
-# scripts 说明（v19）
+# scripts 说明（v20）
 
-`vocab.js` 是唯一入口，七个子命令。**都在 `英语/_系统/` 下执行**。`server.js` 只是给启动 bat 用的转发（3 行）。
+`vocab.js` 是唯一入口，八个子命令。**都在 `英语/_系统/` 下执行**。`server.js` 只是给启动 bat 用的转发（3 行）。
 
 ```bash
 node scripts/vocab.js mine     # 笔记 → 卡片（错题 / 写作例句 / 句型）
@@ -9,8 +9,14 @@ node scripts/vocab.js speak    # 口语诊断 JSON → 词卡 / 缺口 / 台账
 node scripts/vocab.js sync     # 本地 ⇄ Supabase：日志上行 / 词卡索引 / 待合并下行 / 发布队列
 node scripts/vocab.js publish  # 只把今日四类队列打包成快照推上云（手机外网用）
 node scripts/vocab.js add      # 批量加词：--file 清单.json（term/zh/exams/priority/distractors/example）
+node scripts/vocab.js ex       # 只写主例句 + 译文：--file 例句.json（term/en/zh），不动释义/选项
 node scripts/vocab.js backup   # 快照 词汇/ + cards/ + logs/ → _系统/backup/（--keep 10 控制份数）
 ```
+
+v19 → v20 的变化：**例句能批量回填了**。`ex` 只碰 `**主例句**：` 与 `**例句译文**：` 两行，不重建选项、
+不覆盖释义、不动考纲 —— 之前想靠 `add --update` 补例句，会把 custom 卡手配的 `distractors` 换成随机池；
+而且旧卡模板里已有一行空 `**主例句**：`，`add` 的追加写法会在文件尾部多写一行，`field()` 只读第一处 ⇒ 永远读到空。
+现在 `setMain()` 就地填那一行（`add --update` 也走它，不再追加）。
 
 v18 → v19 的变化：**手机能脱离电脑练了**。`publish` 把当天四类队列打成一个 jsonb 快照写进 `vocab_queue` 表
 （`buildQueue` 那套义项 / 辨析 / 笔记挖空 / 轮转算法只在电脑上跑，手机不复刻）；手机打开 GitHub Pages 上的页面时
@@ -239,6 +245,18 @@ node scripts/vocab.js add --file 清单.json --update      # 覆盖干扰项 / �
 ## 新词限流（`rules.newCap`）
 
 `buildQueue` 里 `b.new` 会截到 `config.json` 的 `rules.newCap`（默认 20）。批量加 300 个词，一轮只上 20 个新的，其余排队等后面几天。**副作用**：到期复习不够时队列会变短（20 新 + 8 复习 = 28 张），不是 bug。想多练就调大 `newCap`。
+
+## ex（只写例句）
+
+```bash
+node scripts/vocab.js ex --file 清单.json            # 只补空的主例句，已有的跳过
+node scripts/vocab.js ex --file 清单.json --force    # 覆盖已有例句
+node scripts/vocab.js ex --file 清单.json --dry-run
+```
+
+清单是 `[{"term":"basic","en":"The basic unit of society is the family.","zh":"社会的基本单位是家庭。"}]`。
+只动两行：`**主例句**：`、`**例句译文**：`（没有译文行就插在主例句下一行）。**不碰**释义、选项、考纲、干扰项。
+跑完会打印「有主例句 X / 总卡数」，这就是主例句覆盖率。`ex` 不做删除 —— 想撤掉某张卡的例句要手改 md。
 
 ## backup（快照）
 

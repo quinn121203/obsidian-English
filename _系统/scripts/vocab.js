@@ -277,7 +277,7 @@ function addWord(b) {
   if (!has(file)) { const tplFile = d(SUB.tpl, 'word.md'); put(file, blankNote(has(tplFile) ? read(tplFile) : ['---', 'term: ', 'priority: ', 'level: 0', 'streak: 0', 'due: ', '---', '', '# {{term}}', '', '**核心义**：', '**主例句**：', ''].join('\n'), term, zh, ex, { priority, exams: examLine, cluster, source: one(b.source) })); }
   else {                                         // 已有卡：释义覆盖、考纲取并集、cluster 只补空，priority 只在 --force 时改
     let text = read(file); if (zh) text = /\*\*核心义\*\*[：:]/.test(text) ? text.replace(/(\*\*核心义\*\*[：:]\s*)(.*)/, (_m, a) => a + zh) : `${text.replace(/\s*$/, '')}\n\n**核心义**：${zh}\n`;
-    if (ex && !field(text, '主例句')) text = `${text.replace(/\s*$/, '')}\n**主例句**：${ex}\n`;
+    if (ex && !field(text, '主例句')) text = setMain(text, ex);
     const cur = parseFm(text) || {}, union = normExams(`${cur.exams || ''} ${exams.join(' ')}`), patch = {};
     if (union.length > normExams(cur.exams).length) patch.exams = `[${union.join(', ')}]`;
     if (cluster && !String(cur.cluster || '').trim()) patch.cluster = cluster;
@@ -315,6 +315,35 @@ function cmdAdd(o) {
   if (bad.length) console.log(`失败明细：\n  ${bad.slice(0, 20).join('\n  ')}${bad.length > 20 ? `\n  …还有 ${bad.length - 20} 条` : ''}`);
   if (noDist) console.log(`  提示：这 ${noDist} 个词没配 distractors，选项由 poolZh 从词库随机抓，可能不搭（配好再 --update 覆盖）`);
   console.log(`当前 词卡 ${cardScan().n} · state ${state(false).words.length} · custom ${json('custom').length}`);
+  return ok;
+}
+/** 主例句单独写回：空行就地填（不追加第二行，否则 field() 永远读到上面那个空的） */
+const setMain = (t, ex, zh) => {
+  const line = /(\*\*主例句\*\*[：:])[ \t]*\r?$/m;
+  let out = line.test(t) ? t.replace(line, (_m, a) => `${a}${ex}`) : /(\*\*主例句\*\*[：:])[^\n]*/.test(t) ? t.replace(/(\*\*主例句\*\*[：:])[^\n]*/, (_m, a) => `${a}${ex}`) : `${t.replace(/\s*$/, '')}\n**主例句**：${ex}\n`;
+  if (!zh) return out;
+  return /\*\*例句译文\*\*[：:]/.test(out) ? out.replace(/(\*\*例句译文\*\*[：:])[^\n]*/, (_m, a) => `${a}${zh}`) : out.replace(/(\*\*主例句\*\*[：:][^\n]*\n)/, (_m, a) => `${a}**例句译文**：${zh}\n`);
+};
+/** ex：只写主例句 + 译文。不动释义 / 选项 / 考纲 / 干扰项（那些归 add）。JSON=[{term,en,zh}] */
+function cmdEx(o) {
+  if (!o.file) throw new Error('用法：ex --file 例句.json [--dry-run] [--force]');
+  const rows = JSON.parse(read(path.resolve(String(o.file))));
+  if (!Array.isArray(rows)) throw new Error('清单必须是 JSON 数组');
+  let ok = 0, skip = 0; const bad = [];
+  for (const b of rows) {
+    const term = safeTerm(b.term), ex = one(b.en || b.example), zh = one(b.zh);
+    if (!term) { bad.push(`${b.term || '?'}：词不合法`); continue; }
+    if (!ex) { bad.push(`${term}：缺句子`); continue; }
+    const file = WF(term);
+    if (!has(file)) { bad.push(`${term}：没有这张卡`); continue; }
+    const text = read(file), cur = field(text, '主例句');
+    if (cur && !o.force) { skip++; continue; }
+    if (!o.dryRun) put(file, setMain(text, ex, zh));
+    ok++;
+  }
+  console.log(`${o.dryRun ? '[dry-run] 将写入' : '写入例句'} ${ok} · 已有例句跳过 ${skip} · 失败 ${bad.length}`);
+  if (bad.length) console.log(`失败明细：\n  ${bad.slice(0, 20).join('\n  ')}${bad.length > 20 ? `\n  …还有 ${bad.length - 20} 条` : ''}`);
+  console.log(`当前 有主例句 ${cardScan().paths.filter((p) => field(read(p), '主例句')).length} / ${cardScan().n}`);
   return ok;
 }
 const dirSize = (p) => !has(p) ? 0 : fs.statSync(p).isDirectory() ? fs.readdirSync(p).reduce((a, x) => a + dirSize(path.join(p, x)), 0) : fs.statSync(p).size;
@@ -564,10 +593,10 @@ async function cmdPublish(o) {
 }
 
 // ---------- 入口 ----------
-const CMDS = { mine: cmdMine, serve: cmdServe, speak: cmdSpeak, sync: cmdSync, publish: cmdPublish, add: cmdAdd, backup: cmdBackup };
+const CMDS = { mine: cmdMine, serve: cmdServe, speak: cmdSpeak, sync: cmdSync, publish: cmdPublish, add: cmdAdd, ex: cmdEx, backup: cmdBackup };
 function main(argv) {
   const [cmd, ...rest] = argv;
-  if (!CMDS[cmd]) { console.log(['用法: node vocab.js <mine|serve|speak|sync|publish|add|backup>', '  mine                      错题 / 关系词 → 卡片', '  serve  --port 8787 --limit 30 --local --open --no-token', '  sync   --device 笔记本 --dry-run --fresh      本地 ⇄ Supabase（日志上行 / 待合并下行 / 顺带发布队列）', '  publish --limit 30 --dry-run                 只把今日队列快照推上云（手机外网练）', '  add    --file 清单.json --dry-run --update    批量加词：term/zh/exams/priority/distractors/example', '  backup --keep 10                             快照 词汇/ + cards/ + logs/ 到 _系统/backup/', '  speak  --in 诊断.json  --date 2026-12-05'].join('\n')); process.exit(1); }
+  if (!CMDS[cmd]) { console.log(['用法: node vocab.js <mine|serve|speak|sync|publish|add|ex|backup>', '  mine                      错题 / 关系词 → 卡片', '  serve  --port 8787 --limit 30 --local --open --no-token', '  sync   --device 笔记本 --dry-run --fresh      本地 ⇄ Supabase（日志上行 / 待合并下行 / 顺带发布队列）', '  publish --limit 30 --dry-run                 只把今日队列快照推上云（手机外网练）', '  add    --file 清单.json --dry-run --update    批量加词：term/zh/exams/priority/distractors/example', '  ex     --file 例句.json --dry-run --force     只写主例句 + 译文：term/en/zh', '  backup --keep 10                             快照 词汇/ + cards/ + logs/ 到 _系统/backup/', '  speak  --in 诊断.json  --date 2026-12-05'].join('\n')); process.exit(1); }
   const o = args(rest);
   if (o.vault) V = path.resolve(String(o.vault));
   const cf = safe(() => JSON.parse(read(d('_系统/config.json'))), {});
