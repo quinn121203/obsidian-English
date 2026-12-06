@@ -92,13 +92,14 @@ function main() {
       id: `sy-${term}`, sub: 'sy', ability: 'reading', kind: 'choice', term, source: '星火熟词生义', context: '真题',
       question: hasEn ? `句中加粗的 ${term} 是什么意思？` : `${term} 除了「${wrong || '常见义'}」，还可以表示：`,
       options, answer: 0, sample: hasEn ? en : '', zh: wrong || right,
-      reveal: Object.assign({ 生义: sheng }, shu ? { 熟义: shu } : {}, r.src ? { 出处: r.src } : {}, r.note ? { 记: one(r.note) } : {}, hasEn ? { 原句: en } : {}),
+      // 不再往 reveal 塞「原句」：题面上方的语境块一直显示着这句，答完再挂一遍只是噪音
+      reveal: Object.assign({ 生义: sheng }, shu ? { 熟义: shu } : {}, r.src ? { 出处: r.src } : {}, r.note ? { 记: one(r.note) } : {}),
     };
 
     // 有 custom 卡的词：就地修那张卡（它本来就在 new/due 池里，不用再生成一张重复的）
     if (isSyCard) {
       const c = cards[ci];
-      cards[ci] = Object.assign({}, c, { question: base.question, options, answer: 0, distractors: ds, context: '真题', zh: base.zh, reveal: base.reveal }, hasEn ? { sample: en } : {});
+      cards[ci] = Object.assign({}, c, { question: base.question, options, answer: 0, distractors: ds, context: '真题', zh: base.zh, reveal: base.reveal }, hasEn ? { sample: en, note: '' } : {});
       fixed.add(term);
       continue;
     }
