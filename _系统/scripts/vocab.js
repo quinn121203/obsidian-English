@@ -34,12 +34,32 @@ const sec = (file, head, lines) => { const t = has(file) ? read(file) : '', h = 
 const WF = (t) => d(SUB.word, `${t}.md`), EMPTY = { zh: '', main: '', sample: '', links: [], rel: [], cluster: '' }, MEMO = new Map();
 const field = (t, name) => { const m = new RegExp(`\\*\\*${name}\\*\\*[：:][ \\t]*([^\\n]*)`).exec(t); return m ? one(strip(m[1])) : ''; };
 const relOfText = (t, term) => { const seg = t.split(/^## /m).find((s) => /^关系/.test(s)) || ''; return [...seg.matchAll(/\[\[([^\]|#]+)\]\]\s*（区别[：:]\s*([^）]*)/g)].map((m) => ({ w: one(m[1]), why: one(m[2]) })).filter((x) => x.w && x.w !== term && has(WF(x.w))).slice(0, 2); };
+/** 语义场 hub 里的「- **词**：辨析」→ 词 → {cluster, why}。53 个文件按 mtime 缓存，只在改过时重读 */
+let SEM = null;
+function semIndex() {
+  const dir = d('词汇/语义场'), files = has(dir) ? fs.readdirSync(dir).filter((x) => x.endsWith('.md')).sort() : [], key = files.map((f) => `${f}:${fs.statSync(path.join(dir, f)).mtimeMs}`).join('|');
+  if (SEM && SEM.key === key) return SEM.v;
+  const m = new Map();
+  for (const f of files) {
+    const t = read(path.join(dir, f)), cluster = one((parseFm(t) || {}).cluster || path.basename(f, '.md')), seg = t.split(/^## /m).find((s) => /^辨析/.test(s)) || '';
+    for (const mm of seg.matchAll(/^-\s*\*\*(.+?)\*\*[：:]\s*(.+)$/gm)) { const w = one(mm[1]), why = one(mm[2]); if (w && why && !m.has(w)) m.set(w, { cluster, why }); }
+  }
+  return (SEM = { key, v: m }).v;
+}
+/** 卡上没写够「区别」时，从同语义场里补：辩析文字里点了这个词名的优先，其余按 hash 稳定取 */
+const semRel = (term, own) => {
+  const idx = semIndex(), self = idx.get(term); if (!self) return [];
+  const own2 = new Set(own.map((x) => x.w));
+  return [...idx].filter(([w, x]) => w !== term && x.cluster === self.cluster && !own2.has(w) && has(WF(w)))
+    .sort((a, b) => (Number(b[1].why.includes(term)) - Number(a[1].why.includes(term))) || (h32(term + a[0]) - h32(term + b[0])))
+    .slice(0, Math.max(0, 2 - own.length)).map(([w, x]) => ({ w, why: x.why }));
+};
 /** mtime 变了才重读：2615 张卡不会每次排队都重新解析 */
 function doc(term) {
   const p = WF(term); if (!term || !has(p)) return EMPTY;
   const m = fs.statSync(p).mtimeMs, hit = MEMO.get(term); if (hit && hit.m === m) return hit.v;
-  const t = read(p), fm = parseFm(t) || {}, main = field(t, '主例句'), links = [...new Set([...t.matchAll(/\[\[([^\]|#]+)/g)].map((x) => x[1].trim()).filter((x) => x && x !== term && has(WF(x))))].slice(0, 5);
-  return MEMO.set(term, { m, v: { zh: field(t, '核心义').slice(0, 90), main, sample: main || one(fm.my_example), links, rel: relOfText(t, term), cluster: String(fm.cluster || '') } }).get(term).v;
+  const t = read(p), fm = parseFm(t) || {}, main = field(t, '主例句'), links = [...new Set([...t.matchAll(/\[\[([^\]|#]+)/g)].map((x) => x[1].trim()).filter((x) => x && x !== term && has(WF(x))))].slice(0, 5), own = relOfText(t, term);
+  return MEMO.set(term, { m, v: { zh: field(t, '核心义').slice(0, 90), main, sample: main || one(fm.my_example), links, rel: own.length >= 2 ? own : [...own, ...semRel(term, own)], cluster: String(fm.cluster || '') } }).get(term).v;
 }
 /** 一个词有几个义项：核心义按 ；/ | / 斜杠拆开，括号里的注解不算义项 */
 const sensesOfZh = (zh) => zh ? [...new Set(zh.split(/[；;|]|\s\/\s|\/ | \//).map((s) => one(s.replace(/[（(][^）)]*[）)]/g, '')).replace(/^[、，,]+|[。.；;]+$/g, '')).filter((s) => s.length >= 2 && s.length <= 20))].slice(0, 4) : [];
@@ -97,6 +117,8 @@ function mineMistakes(file) {
 }
 const KINDX = [[/ly$/, 'adv'], [/(tion|sion|ment|ness|ity|ance|ence|ism|ship|age|ery|ist|or|er|ure|cy|dom|hood|ics|ology)$/, 'n'], [/(ate|ify|ize|ise|en)$/, 'v'], [/(ous|ful|ive|able|ible|al|ic|ent|ant|ary|less|ish)$/, 'adj']];
 const kindOf = (w) => (KINDX.find(([re]) => re.test(String(w))) || [0, ''])[1] || 'x';
+/** 近形：前 4 个字母一样、长度差 ≤2（connection/connexion、connect）—— 拿来当干扰项等于送两个正确答案 */
+const near = (a, b) => { const x = String(a).toLowerCase(), y = String(b).toLowerCase(); return x !== y && x.slice(0, 4) === y.slice(0, 4) && Math.abs(x.length - y.length) <= 2; };
 /** 词卡里的「[[X]]（区别：…）」→ 辨析卡：句子挖空，选项是这个词和它的近义 / 易混词 */
 function relCards() {
   const out = [], pool = state(false).words.map((w) => w[0]), idx = sampleIdx(), clean = (s) => one(s).replace(/[。；;，,\s]+$/, '');
@@ -104,7 +126,10 @@ function relCards() {
     const term = one((parseFm(read(f)) || {}).term || path.basename(f, '.md')), o = doc(term), ex = o.main || idx.get(term) || '';
     if (!o.rel.length || !ex || CJK.test(ex) || !part(term).test(ex)) continue;
     const k = kindOf(term), ok = (w) => w !== term && !o.rel.some((x) => x.w === w), same = pool.filter((w) => ok(w) && kindOf(w) === k).sort(byHash(term)), other = pool.filter((w) => ok(w) && kindOf(w) !== k).sort(byHash(term));   // 干扰项同词性优先
-    out.push({ id: `r-${term}`, term, ability: 'reading', kind: 'choice', stem: ex.replace(part(term), MASK), question: '这句里该用哪一个？', options: [term, ...o.rel.map((x) => x.w), ...[...same, ...other].slice(0, 3 - o.rel.length)], answer: 0, reveal: { 区别: o.rel.map((x) => `${x.w}：${clean(x.why)}`).join('；'), 原句: ex }, sample: ex, zh: o.zh });
+    const cand = [...same, ...other], used = [term, ...o.rel.map((x) => x.w)], picks = [];   // 近形词（connection/connexion、connect）不做干扰项，否则两个都像对的
+    for (const w of cand) { if (picks.length >= 3 - o.rel.length) break; if (used.some((x) => near(x, w))) continue; picks.push(w); used.push(w); }
+    for (const w of cand) { if (picks.length >= 3 - o.rel.length) break; if (!used.includes(w)) { picks.push(w); used.push(w); } }
+    out.push({ id: `r-${term}`, term, ability: 'reading', kind: 'choice', stem: ex.replace(part(term), MASK), question: '这句里该用哪一个？', options: [term, ...o.rel.map((x) => x.w), ...picks], answer: 0, reveal: { 区别: o.rel.map((x) => `${x.w}：${clean(x.why)}`).join('；'), 原句: ex }, sample: ex, zh: o.zh });
   }
   return out;
 }
