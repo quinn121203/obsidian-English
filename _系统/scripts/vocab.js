@@ -102,7 +102,7 @@ const json = (n) => safe(() => { const j = JSON.parse(read(cardFile(n))); return
 /** 选项打乱：正确答案不一定在第几个，刷新也不泄漏 */
 const mix = (id, options, answer) => { const right = options[answer], others = options.filter((_, i) => i !== answer).sort(byHash(id)), slot = h32(id) % options.length, out = []; for (let i = 0, k = 0; i < options.length; i++) out.push(i === slot ? right : others[k++]); return { options: out, answer: slot }; };
 function stock(ability) {
-  const take = (c, from) => Object.assign({}, c, { from }), raw = [...json(ability).filter((c) => c && (!c.ability || c.ability === ability)).map((c) => take(c, 'card')), ...json('custom').filter((c) => !c.ability || c.ability === ability).map((c) => Object.assign({}, c, { from: 'word', custom: true })), ...(ability === 'reading' ? [...json('mined').filter((c) => c.ability === 'reading').map((c) => take(c, 'note')), ...json('rel').map((c) => take(c, 'drill'))] : [])];
+  const take = (c, from) => Object.assign({}, c, { from }), raw = [...json(ability).filter((c) => c && (!c.ability || c.ability === ability)).map((c) => take(c, 'card')), ...json('custom').filter((c) => !c.ability || c.ability === ability).map((c) => Object.assign({}, c, { from: 'word', custom: true })), ...(ability === 'reading' ? [...json('mined').filter((c) => c.ability === 'reading').map((c) => take(c, 'note')), ...json('rel').map((c) => take(c, 'drill')), ...json('shengyi').map((c) => take(c, 'drill'))] : [])];
   return raw.map((c) => { const kind = /^cloze/.test(String(c.type || '')) ? 'cloze' : c.audio ? 'listen' : Array.isArray(c.options) ? 'choice' : 'output'; return Array.isArray(c.options) && typeof c.answer === 'number' ? Object.assign({ kind }, c, mix(`${ability}|${c.id || c.term}`, c.options, c.answer)) : Object.assign({ kind }, c); });
 }
 
@@ -192,7 +192,7 @@ const gapIndex = () => { const idx = new Map(), dir = d(SUB.gap); if (has(dir)) 
 
 // ---------- 队列：笔记 / 到期 / 缺口 / 新词 轮转，同源不连着出 ----------
 function buildQueue(ability, limit) {
-  const st = state(), gap = gapIndex(), ws = wordState(st), audio = st.audio || {}, prog = st.notes || {}, sn = st.senses || {}, idx = sampleIdx(), b = { note: [], due: [], gap: [], new: [], reuse: [] };
+  const st = state(), gap = gapIndex(), ws = wordState(st), audio = st.audio || {}, prog = st.notes || {}, sn = st.senses || {}, idx = sampleIdx(), b = { note: [], sy: [], due: [], gap: [], new: [], reuse: [] };
   const push = (why, c, row) => b[why].push(Object.assign({ c, key: c.id || c.term, why, src: c.src || c.where || c.id || c.term || why }, row));
   if (ability === 'writing') {
     const lv = (t) => Number((ws.get(t) || {}).level || 0), late = (x) => (x.due && x.due <= day() ? 0 : 1), A = [], B = [], C = [];
@@ -202,13 +202,14 @@ function buildQueue(ability, limit) {
     // 填空 / 翻译 / 仿写 轮转，且翻译一轮出两次：写作板块主线是中译英，填空和仿写当穿插
     b.new = []; while (A.length || B.length || C.length) { if (A.length) b.new.push(A.shift()); if (B.length) b.new.push(B.shift()); if (C.length) b.new.push(C.shift()); if (B.length) b.new.push(B.shift()); }
   } else {
-    let relN = 0;
+    let relN = 0, syN = 0;
     for (const c0 of stock(ability)) {
       const key0 = c0.id || c0.term; if (!key0) continue;
-      if (c0.from === 'note' || c0.from === 'drill') {               // 错题卡 / 辨析卡：进度在 notes 段，到期才出
-        if (c0.from === 'drill' && ++relN > 3) continue;             // 97 张辨析卡每轮最多 3 张，不会一次糊上来
+      if (c0.from === 'note' || c0.from === 'drill') {               // 错题卡 / 辨析卡 / 熟词生义识义卡：进度在 notes 段，到期才出
+        if (c0.sub === 'sy') { if (++syN > 6) continue; }             // 识义卡单独配额，别跟辨析卡挤
+        else if (c0.from === 'drill' && ++relN > 3) continue;         // 辨析卡每轮最多 3 张，不会一次糊上来
         const s = prog[key0] || {}, sdue = String(s.due || '');
-        if (!sdue || sdue <= day()) push('note', c0, { due: sdue, level: Number(s.level || 0), streak: Number(s.streak || 0) });
+        if (!sdue || sdue <= day()) push(c0.sub === 'sy' ? 'sy' : 'note', c0, { due: sdue, level: Number(s.level || 0), streak: Number(s.streak || 0) });
         continue;
       }
       const term = String(c0.term || key0), w = ws.get(term); if (!w) continue;
@@ -225,11 +226,12 @@ function buildQueue(ability, limit) {
     }
     const byK = byHash('');
     b.note.sort((x, y) => (x.due || '0').localeCompare(y.due || '0')); b.gap.sort((x, y) => x.streak - y.streak);
+    b.sy.sort((x, y) => (x.due || '0').localeCompare(y.due || '0') || x.level - y.level);
     b.due.sort((x, y) => (x.due || '').localeCompare(y.due || '') || x.level - y.level);
     b.new.sort((x, y) => (x.c.custom ? 0 : 1) - (y.c.custom ? 0 : 1) || byK(x.key, y.key));
     const cap = Number(R.newCap || 0); if (cap > 0) b.new = b.new.slice(0, cap);   // 每日新词上限：批量加词不再一次灌爆队列
   }
-  const order = ability === 'writing' ? ['reuse', 'new'] : ['note', 'due', 'gap', 'new', 'note', 'due', 'new'], out = [], seen = new Set();
+  const order = ability === 'writing' ? ['reuse', 'new'] : ['note', 'due', 'gap', 'new', 'sy', 'due', 'new', 'sy', 'note'], out = [], seen = new Set();
   let last = '';
   while (out.length < limit) {
     let got = false;

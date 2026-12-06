@@ -1,6 +1,6 @@
-# scripts 说明（v21）
+# scripts 说明（v22）
 
-`vocab.js` 是唯一入口，八个子命令；`corpus.js` 专管真题语料。**都在 `英语/_系统/` 下执行**。`server.js` 只是给启动 bat 用的转发（3 行）。
+`vocab.js` 是唯一入口，八个子命令；`corpus.js` 管真题语料，`shengyi.js` 管熟词生义识义卡。**都在 `英语/_系统/` 下执行**。`server.js` 只是给启动 bat 用的转发（3 行）。
 
 ```bash
 node scripts/vocab.js mine     # 笔记 → 卡片（错题 / 写作例句 / 句型）
@@ -253,6 +253,33 @@ node scripts/vocab.js add --file 清单.json --update      # 覆盖干扰项 / �
   但语义场里明确列出的 `option/optional`、`classic/classical`、`historic/historical` 这类**词性/词义真辨析对**保留，那是考点本身
 
 现在 154 张辨析卡（接入前 97）。**上限卡在主例句**：2951 张卡只有 51 张有主例句，光接语义场补不出来。
+
+## 熟词生义识义卡（`shengyi.js`）
+
+```bash
+node scripts/shengyi.js               # → app/cards/shengyi.json + 就地修 custom.json 里的熟词生义卡
+node scripts/shengyi.js --dry-run
+```
+
+**考点不是「X 是什么意思」，而是「X 在这一句里是什么意思」。** 熟词生义词你本来就认识（address=地址），
+考的是它在这句里变成什么（address=着手解决）。所以：
+
+- 题面 = 真题原句（前端 `markW` 把目标词加粗）+ `句中加粗的 address 是什么意思？`
+- 四个选项 = **生义（正确）** + **熟义（第一个干扰项，这才是真正会混的）** + 2 个别的词的生义/熟义短释
+- 解析 = 生义 / 熟义 / 出处 / 记忆钩子 / 原句
+- 干扰项**同词性优先**（动词释义配名词释义一眼可辨），再按 `h32(term+选项)` 稳定取，不会今天一套明天一套
+
+两份数据分工，一个词只出一个识义题：
+
+| 词的情况 | 载体 | 进度 |
+|---|---|---|
+| 库里**没有**这张卡（基础词，CET4/星火词表都不收） | `custom.json` 里那张，**就地改** question/options/reveal | 词卡 SRS（new/due 池） |
+| 库里**已有**词卡 | `cards/shengyi.json` 新建一张（`id: sy-<term>`） | `notes` 段（`from: drill`） |
+
+队列里识义卡走单独的 `sy` 桶，**每轮最多 6 张**，不与辨析卡抢 `note` 槽位。
+
+书本原文很脏（`①容积，容量 ②数`、`chalk sth. up to把某`、`on paper仅照字面看`），`pickZh()` 会去序号/箭头/前导英文短语，
+剥完少于 4 个汉字的直接丢，短语型生义（含 `sth./sb.`）整条跳过 —— 这类做不成「句中这个词什么意思」的题。
 
 ## 新词限流（`rules.newCap`）
 
