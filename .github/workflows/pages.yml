@@ -1,7 +1,16 @@
 name: pages
 
 # 手机远程模式的页面：把 _系统/app 原样发布成静态站。
-# 首次使用：仓库 Settings → Pages → Source 选「GitHub Actions」，之后每次 push 自动更新。
+#
+# 走「分支部署」而不是「GitHub Actions 部署」。原因：deploy-pages 那套
+# Pages API 要同时满足 permissions / environment / artifact 三件事，任何
+# 一环出问题都只给一句含糊的失败；而 git push 一个 gh-pages 分支只有
+# 「推成功 / 推失败」两种结果，坏了也知道坏在哪。
+#
+# 首次使用（只需一次）：
+#   Settings → Pages → Source 选 Deploy from a branch
+#   Branch 选 gh-pages，目录选 / (root)，Save
+# 之后每次 push 到 main 且改动 _系统/app 时自动更新。
 
 on:
   push:
@@ -12,9 +21,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
-  pages: write
-  id-token: write
+  contents: write
 
 concurrency:
   group: pages
@@ -23,27 +30,25 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-
-      # 先探测 Pages 站点是否已启用；没启用会在这里直接报清楚，而不是拖到最后一步
-      - id: pages
-        uses: actions/configure-pages@v5
 
       - name: 生成发布目录
         run: |
           mkdir -p _site
           cp -r _系统/app/. _site/
           touch _site/.nojekyll
-          ls -la _site
           du -sh _site
+          ls -la _site
 
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: _site
-
-      - id: deployment
-        uses: actions/deploy-pages@v4
+      - name: 推到 gh-pages
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd _site
+          git init -q -b gh-pages
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "deploy ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages
