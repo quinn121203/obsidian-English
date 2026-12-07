@@ -16,7 +16,13 @@ const args = (argv) => { const o = { _: [] }; for (let i = 0; i < argv.length; i
 
 // ---------- 配置：目录名 / 错题字段都能换 ----------
 const SUB = { word: '词汇/词卡', gap: '词汇/缺口', log: '_系统/logs', tpl: '_系统/templates', app: '_系统/app', cards: '_系统/app/cards', inbox: '_系统/inbox', wr: '写作', sp: '口语' };
-const R = { qid: 'Q\\d+', stem: '题目', right: '正确答案', raw: '原文', mine: '我的答案', why: '错因', newCap: 20 };
+const NEW_SPLIT0 = { reading: 12, listening: 7, writing: 4, speaking: 2 };   // 基准，config 覆盖时以它为底
+const R = {
+  qid: 'Q\\d+', stem: '题目', right: '正确答案', raw: '原文', mine: '我的答案', why: '错因',
+  newCap: 20,                                  // 单能力兜底上限（下面 newTotal 才是真配额）
+  newTotal: 25,                                // 一天所有能力加起来的新词总量 —— 真正该管的是这个数
+  newSplit: { ...NEW_SPLIT0 },                 // 基础份额，合计 = newTotal
+};
 const KINDS = ['reading', 'listening', 'writing', 'speaking'], RATES = ['again', 'hard', 'good', 'easy'], MASK = '____';
 const LVL = { again: 0, hard: 1, good: 2, easy: 3 }, STEP = { again: [1], hard: [2], good: [1, 3, 7, 15], easy: [2, 5, 12, 25] };
 const ORDER = ['term', 'exams', 'priority', 'cluster', 'level', 'streak', 'due', 'last', 'source', 'my_example', 'my_note'], SEG = { note: 'notes', drill: 'notes', reuse: 'notes' };
@@ -192,7 +198,25 @@ const reuseCards = (limit) => {
 const gapIndex = () => { const idx = new Map(), dir = d(SUB.gap); if (has(dir)) for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.md'))) { const fm = parseFm(read(path.join(dir, f))) || {}; if (fm.term) idx.set(String(fm.term), { zh: fm.zh || '', date: String(fm.date || '') }); } return idx; };
 
 // ---------- 队列：笔记 / 到期 / 缺口 / 新词 轮转，同源不连着出 ----------
-function buildQueue(ability, limit) {
+/** 全局新词配额：按 newSplit 比例分（总量调小时各科等比缩，不会把排在最后的科饿死），
+ *  某科要不了那么多（复习已占满 / 库存不够）就把余量轮补给还想要的 */
+function allocNew(want, total) {
+  const out = {}, rest = Math.max(0, Number(total || 0));
+  const W = KINDS.reduce((a, k) => a + (Number(R.newSplit[k]) || 0), 0);
+  if (!W || !rest) return out;
+  for (const k of KINDS) out[k] = Math.min(Number(want[k] || 0), Math.floor(rest * (Number(R.newSplit[k]) || 0) / W));
+  let left = rest - KINDS.reduce((a, k) => a + out[k], 0);
+  while (left > 0) {
+    const open = KINDS.filter((k) => out[k] < Number(want[k] || 0));
+    if (!open.length) break;
+    for (const k of open) { if (left <= 0) break; out[k] += 1; left -= 1; }
+  }
+  return out;
+}
+
+/** opt = 数字（本能力新词上限）| 'probe'（只回报想要多少，不排队） */
+function buildQueue(ability, limit, opt) {
+  const probe = opt === 'probe', quota = typeof opt === 'number' ? opt : Number(R.newCap || 0);
   const st = state(), gap = gapIndex(), ws = wordState(st), audio = st.audio || {}, prog = st.notes || {}, idx = sampleIdx(), b = { note: [], sy: [], sn: [], due: [], gap: [], new: [], reuse: [] };
   const push = (why, c, row) => b[why].push(Object.assign({ c, key: c.id || c.term, why, src: c.src || c.where || c.id || c.term || why }, row));
   if (ability === 'writing') {
@@ -231,6 +255,12 @@ function buildQueue(ability, limit) {
     b.new.sort((x, y) => (x.c.custom ? 0 : 1) - (y.c.custom ? 0 : 1) || byK(x.key, y.key));
     const cap = Number(R.newCap || 0); if (cap > 0) b.new = b.new.slice(0, cap);   // 每日新词上限：批量加词不再一次灌爆队列
   }
+  // 新词配额统一收口（写作分支原先漏了 cap，writing 会一次灌 24 个）：
+  // 想要多少 = 库存里还没练过的；真能放多少 = 还要受「限张数 - 复习已占位」和本能力配额双重约束
+  const revN = b.note.length + b.due.length + b.gap.length + b.sy.length + b.sn.length + b.reuse.length;
+  const wantNew = Math.min(b.new.length, Math.max(0, limit - revN));
+  if (probe) return { newN: wantNew, revN };
+  if (quota > 0) b.new = b.new.slice(0, Math.min(quota, wantNew));
   const order = ability === 'writing' ? ['reuse', 'new'] : ['note', 'due', 'gap', 'new', 'sy', 'sn', 'due', 'new', 'sy', 'sn', 'note'], out = [], seen = new Set();
   let last = '';
   while (out.length < limit) {
@@ -385,8 +415,11 @@ function cmdBackup(o) {
   for (const s of srcs) copyDir(s, path.join(out, path.basename(s)));
   const man = { day: day(now), at: now.toISOString(), cards: cardScan().n, custom: json('custom').length, stateWords: state(false).words.length, dirs: srcs.map((s) => [rel(s), path.basename(s)]) };
   put(path.join(out, 'MANIFEST.json'), JSON.stringify(man, null, 1) + '\n');
-  const keep = Math.max(1, Number(o.keep || 10)), all = fs.readdirSync(root).filter((x) => /^vocab-\d{4}-\d{2}-\d{2}-\d{4}$/.test(x)).sort();
-  for (const x of all.slice(0, Math.max(0, all.length - keep))) fs.rmSync(path.join(root, x), { recursive: true, force: true });
+  const keep = Math.max(1, Number(o.keep || 3)), all = fs.readdirSync(root).filter((x) => /^vocab-\d{4}-\d{2}-\d{2}-\d{4}$/.test(x)).sort();
+  for (const x of all.slice(0, Math.max(0, all.length - keep))) {
+    try { fs.rmSync(path.join(root, x), { recursive: true, force: true }); }
+    catch (e) { console.log(`  ! 旧备份删不掉（${x}）：${e.message.split('\n')[0]}　可手动删 _系统/backup/${x}`); }
+  }
   console.log(`✓ 备份 ${rel(out)}　卡 ${man.cards} · custom ${man.custom} · state ${man.stateWords} 词 · ${(dirSize(out) / 1048576).toFixed(1)} MB（保留最近 ${keep} 份）`);
   console.log(`  回滚：把该目录里的 词卡/ cards/ logs/ 复制回原位置`);
   return out;
@@ -593,7 +626,7 @@ function cmdServe(o) {
     const url = new URL(req.url, 'http://x'), p = url.pathname;
     try {
       if (p.startsWith('/api/') && TOKEN && url.searchParams.get('token') !== TOKEN && req.headers['x-vocab-token'] !== TOKEN) return out(res, 401, { ok: false, error: '缺令牌：地址后面要带 ?token=…（见启动时打印的链接）' });
-      if (p === '/api/queue') { const ability = url.searchParams.get('ability') || 'reading'; if (!KINDS.includes(ability)) return out(res, 400, { ok: false, error: 'ability 不合法' }); return out(res, 200, { ok: true, ability, net: lanUrl(port), done: todayCount(ability), queue: buildQueue(ability, limit) }); }
+      if (p === '/api/queue') { const ability = url.searchParams.get('ability') || 'reading'; if (!KINDS.includes(ability)) return out(res, 400, { ok: false, error: 'ability 不合法' }); return out(res, 200, { ok: true, ability, net: lanUrl(port), done: todayCount(ability), queue: buildQueue(ability, limit, Number(R.newSplit[ability] || R.newCap)) }); }
       if (p === '/api/gaps') { const list = [...gapIndex()].map(([term, g]) => ({ term, zh: g.zh, date: g.date })).sort((a, b) => b.date.localeCompare(a.date)); return out(res, 200, { ok: true, total: list.length, net: lanUrl(port), gaps: list.slice(0, 80) }); }
       if (POST[p] && req.method === 'POST') return bodyIn(req, (b) => (b ? POST[p](b, res) : out(res, 400, { ok: false, error: 'JSON 非法' })));
       const file = path.join(APP, path.normalize(p === '/' ? 'index.html' : p.replace(/^\/+/, '')));
@@ -610,7 +643,13 @@ function cmdServe(o) {
 /** publish：把今天四类队列打包成快照推上云。buildQueue 只在电脑上跑，手机读这份练。 */
 async function cmdPublish(o) {
   const c = cfg(), d0 = day(), limit = Number(o.limit || 30), payload = {};
-  for (const k of KINDS) payload[k] = buildQueue(k, limit);
+  // 两趟：先问各能力「今天想要多少新词」，再按全局总量 25 分配，最后按分配额真排。
+  // 复习占位多的能力自动少拿（want 已扣掉 limit-revN），复习少的自动多拿 —— 熟词一毕业就让位给新词。
+  const want = {};
+  for (const k of KINDS) want[k] = buildQueue(k, limit, 'probe').newN;
+  const quota = allocNew(want, R.newTotal);
+  for (const k of KINDS) payload[k] = buildQueue(k, limit, quota[k]);
+  payload.quota = { want, given: quota, total: R.newTotal };   // 落在快照里，手机上也能看出今天新词是怎么分的
   payload.built_at = new Date().toISOString(); payload.device = String(o.device || 'local');
   const n = KINDS.reduce((a, k) => a + payload[k].length, 0), kb = (JSON.stringify(payload).length / 1024).toFixed(0);
   const line = `${d0} · ${KINDS.map((k) => `${k} ${payload[k].length}`).join(' · ')}（共 ${n} 张 ${kb}KB）`;
@@ -625,11 +664,12 @@ async function cmdPublish(o) {
 const CMDS = { mine: cmdMine, serve: cmdServe, speak: cmdSpeak, sync: cmdSync, publish: cmdPublish, add: cmdAdd, ex: cmdEx, backup: cmdBackup };
 function main(argv) {
   const [cmd, ...rest] = argv;
-  if (!CMDS[cmd]) { console.log(['用法: node vocab.js <mine|serve|speak|sync|publish|add|ex|backup>', '  mine                      错题 / 关系词 → 卡片', '  serve  --port 8787 --limit 30 --local --open --no-token', '  sync   --device 笔记本 --dry-run --fresh      本地 ⇄ Supabase（日志上行 / 待合并下行 / 顺带发布队列）', '  publish --limit 30 --dry-run                 只把今日队列快照推上云（手机外网练）', '  add    --file 清单.json --dry-run --update    批量加词：term/zh/exams/priority/distractors/example', '  ex     --file 例句.json --dry-run --force     只写主例句 + 译文：term/en/zh', '  backup --keep 10                             快照 词汇/ + cards/ + logs/ 到 _系统/backup/', '  speak  --in 诊断.json  --date 2026-12-05'].join('\n')); process.exit(1); }
+  if (!CMDS[cmd]) { console.log(['用法: node vocab.js <mine|serve|speak|sync|publish|add|ex|backup>', '  mine                      错题 / 关系词 → 卡片', '  serve  --port 8787 --limit 30 --local --open --no-token', '  sync   --device 笔记本 --dry-run --fresh      本地 ⇄ Supabase（日志上行 / 待合并下行 / 顺带发布队列）', '  publish --limit 30 --dry-run                 只把今日队列快照推上云（手机外网练）', '  add    --file 清单.json --dry-run --update    批量加词：term/zh/exams/priority/distractors/example', '  ex     --file 例句.json --dry-run --force     只写主例句 + 译文：term/en/zh', '  backup --keep 3                              快照 词汇/ + cards/ + logs/ 到 _系统/backup/', '  speak  --in 诊断.json  --date 2026-12-05'].join('\n')); process.exit(1); }
   const o = args(rest);
   if (o.vault) V = path.resolve(String(o.vault));
   const cf = safe(() => JSON.parse(read(d('_系统/config.json'))), {});
   Object.assign(SUB, cf.dirs || {}); Object.assign(R, cf.rules || {});
+  if (cf.rules && cf.rules.newSplit) R.newSplit = Object.assign({}, NEW_SPLIT0, cf.rules.newSplit);   // 只改一科时别把其余科归零
   const fail = (e) => { console.error(`✗ ${e.message}`); process.exit(1); };
   try { const r = CMDS[cmd](o); if (r && typeof r.then === 'function') r.catch(fail); } catch (e) { fail(e); }
 }
