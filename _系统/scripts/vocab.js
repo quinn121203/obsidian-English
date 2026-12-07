@@ -68,8 +68,18 @@ const sampleIdx = () => { const m = new Map(); for (const n of ['writing', 'list
 /** 词 → 一句真句子：词卡没写主例句也照样有例句 */
 const sampleFor = (c, term, idx) => { const t = String((c.reveal || {})['原文'] || c.text || c.context || '').replace(/_{2,}/g, term); return c.en || c.sample || doc(term).sample || idx.get(term) || (!term || !t ? '' : t.split(/(?<=[.!?])\s+/).find((s) => rx(term).test(s)) || ''); };
 const sampleOf = (term) => { const s = doc(term).sample; if (s) return s; const c = ['writing', 'reading', 'listening'].map((n) => json(n).find((x) => (x.term || '') === term && (x.sample || x.audio || x.context))).find(Boolean); return c ? one(c.sample || c.audio || c.context) : ''; };
+/** 义项进度一行：state.senses 里存的是对象（scanLogs 产出），老版本可能是数组，两种都认 */
+const snRow = (v) => (!v ? { level: 0, streak: 0, due: '' } : Array.isArray(v)
+  ? { level: Number(v[0] || 0), streak: Number(v[1] || 0), due: String(v[2] || '') }
+  : { level: Number(v.level || 0), streak: Number(v.streak || 0), due: String(v.due || '') });
 /** 没测过的义项优先，其次到期最早；都没到期就 -1 */
-const pickSense = (term, n, sn) => { const rows = [...Array(n)].map((_, i) => sn[`s-${term}-${i}`] || [0, 0, '']), fresh = rows.findIndex((r) => !r[2]); if (fresh >= 0) return fresh; const soon = rows.map((r, i) => [String(r[2]), i]).filter(([du]) => du <= day()).sort((a, b) => a[0].localeCompare(b[0]))[0]; return soon ? soon[1] : -1; };
+const pickSense = (term, n, sn) => {
+  const rows = [...Array(n)].map((_, i) => snRow(sn[`s-${term}-${i}`]));
+  if (rows.every((r) => !r.due)) return 0;                        // 全新词从第一义项起，别一上来就考第二义项
+  const fresh = rows.findIndex((r) => !r.due); if (fresh >= 0) return fresh;
+  const soon = rows.map((r, i) => [r.due, i]).filter(([du]) => du && du <= day()).sort((a, b) => a[0].localeCompare(b[0]))[0];
+  return soon ? soon[1] : -1;
+};
 /** 同词的其它义项绝不做干扰项，否则两个都对 */
 const senseCard = (c, term, senses, i) => { const ds = (c.distractors || []).filter((x) => !senses.includes(x)).slice(0, 3), pool = ds.length === 3 ? [senses[i], ...ds] : [senses[i], ...poolZh('reading', senses[i], 3, term).filter((x) => !senses.includes(x) && x !== senses[i])].slice(0, 4), m = mix(`s-${term}-${i}`, pool, 0); return Object.assign({}, c, { question: i === 0 ? `${term} 最常用的意思是：` : `${term} 除了「${senses[0]}」，还可以表示：`, options: m.options, answer: m.answer, senseIdx: i, zh: senses.join('；'), reveal: { 义项: senses.map((s, k) => `${k + 1}. ${s}`).join('　'), 例句: doc(term).sample } }); };
 
@@ -205,6 +215,10 @@ function buildQueue(ability, limit) {
     b.new = []; while (A.length || B.length || C.length) { if (A.length) b.new.push(A.shift()); if (B.length) b.new.push(B.shift()); if (C.length) b.new.push(C.shift()); if (B.length) b.new.push(B.shift()); }
   } else {
     let relN = 0, syN = 0, snN = 0; const snSeen = new Set();
+    // 义项已到期、且词卡还在的词：本轮交给义项卡，词卡本体重叠出就会同词两道义项题
+    const snKeyTerm = (k) => k.replace(/^s-(.*)-\d+$/, '$1'), snKeyIdx = (k) => Number(k.replace(/^.*-(\d+)$/, '$1'));
+    const snDue = new Set(Object.keys(sn).filter((k) => { const r = snRow(sn[k]), t = snKeyTerm(k); return r.due && r.due <= day() && ws.has(t) && sensesOf(t).length > snKeyIdx(k); }).map(snKeyTerm));
+    snDue.forEach((t) => snSeen.add(t));          // 同一词本轮只出一种义项，别和 sn 桶撞
     for (const c0 of stock(ability)) {
       const key0 = c0.id || c0.term; if (!key0) continue;
       if (c0.from === 'note' || c0.from === 'drill') {               // 错题卡 / 辨析卡 / 熟词生义识义卡：进度在 notes 段，到期才出
@@ -220,16 +234,18 @@ function buildQueue(ability, limit) {
         continue;
       }
       const term = String(c0.term || key0), w = ws.get(term); if (!w) continue;
+      if (snDue.has(term)) continue;
       const senses = ability === 'reading' && c0.kind === 'choice' && !c0.context && sensesOf(term).length > 1 ? sensesOf(term) : [], si = senses.length ? pickSense(term, senses.length, sn) : -1;
       const c = si >= 0 ? senseCard(c0, term, senses, si) : c0, key = si >= 0 ? `s-${term}-${si}` : key0;
-      const [l, sk, du] = si >= 0 ? (sn[key] || [0, 0, '']) : ability === 'listening' ? (audio[term] || [0, 0, '']) : [w.level, w.streak, w.due];
+      const sv = si >= 0 ? snRow(sn[key]) : null;
+      const [l, sk, du] = si >= 0 ? [sv.level, sv.streak, sv.due] : ability === 'listening' ? (audio[term] || [0, 0, '']) : [w.level, w.streak, w.due];
       const row = { due: String(du || ''), level: l, streak: sk, term, senseIdx: si };
       if (gap.has(term) && sk < 3) push('gap', c, row); else if (du && du <= day()) push('due', c, row); else if (!l && !du) push('new', c, row);
     }
     for (const [key, row] of Object.entries(sn)) {                   // 义项自己到期了单独出，不等词卡到期
       if (!row.due || row.due > day()) continue;
       const term = key.replace(/^s-(.*)-\d+$/, '$1'), i = Number(key.replace(/^.*-(\d+)$/, '$1')), senses = sensesOf(term);
-      if (ws.has(term) && senses.length > i) push('due', senseCard({ kind: 'choice', term, ability: 'reading' }, term, senses, i), { due: row.due, level: row.level, streak: row.streak, term, senseIdx: i });
+      if (ws.has(term) && senses.length > i) push('due', senseCard({ kind: 'choice', id: `s-${term}-${i}`, term, ability: 'reading' }, term, senses, i), { due: row.due, level: row.level, streak: row.streak, term, senseIdx: i });
     }
     const byK = byHash('');
     b.note.sort((x, y) => (x.due || '0').localeCompare(y.due || '0')); b.gap.sort((x, y) => x.streak - y.streak);
@@ -622,6 +638,7 @@ async function cmdPublish(o) {
   payload.built_at = new Date().toISOString(); payload.device = String(o.device || 'local');
   const n = KINDS.reduce((a, k) => a + payload[k].length, 0), kb = (JSON.stringify(payload).length / 1024).toFixed(0);
   const line = `${d0} · ${KINDS.map((k) => `${k} ${payload[k].length}`).join(' · ')}（共 ${n} 张 ${kb}KB）`;
+  if (o.dump) { put(d('_系统', 'tmp', 'queue-dump.json'), JSON.stringify(payload, null, 1)); console.log('  dump → _系统/tmp/queue-dump.json'); }
   if (o.dryRun) { console.log(`  dry-run ${line}`); return { dryRun: n }; }
   await sb(c, 'vocab_queue?on_conflict=uid,day', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify([{ day: d0, payload, updated_at: new Date().toISOString() }]) });   // updated_at 有 default now()，但冲突更新时不会自动刷新，得显式带上
   console.log(`  ✓ 队列快照已上云：${line}`);
