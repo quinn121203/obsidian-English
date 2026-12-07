@@ -126,7 +126,8 @@ const safeJson = (f) => { try { const j = JSON.parse(fs.readFileSync(f, 'utf8'))
     rows.push({ term, core, mp0, senses: keep, phr, cands: pack.sents.length, scored: scored.length, allZh: merged.map((x) => x.zh) });
     for (const s of keep) table.push({ term, pos: s.pos, zh: s.zh, en: s.en, zhEx: s.zhEx, src: s.src, diff: s.diff, words: s.words, alias: s.alias || [] });
     process.stdout.write(`\r${i}/${list.length} ${term} 义项 ${keep.length}${phr.length ? '+' + phr.length + '短语' : ''}  `);
-    if (i < list.length) await new Promise((r) => setTimeout(r, 160));
+    // 只有真要出网才限速。缓存命中还睡 160ms 的话，全量重建要空等 8 分钟（3038 词 × 0.16s）
+    if (i < list.length && !fs.existsSync(path.join(S.CACHE, term + '.json'))) await new Promise((r) => setTimeout(r, 160));
   }
   console.log('');
 
@@ -144,8 +145,8 @@ const safeJson = (f) => { try { const j = JSON.parse(fs.readFileSync(f, 'utf8'))
   if (has('emit')) {
     const byTerm = new Map();
     for (const s of table) { if (!byTerm.has(s.term)) byTerm.set(s.term, []); byTerm.get(s.term).push(s); }
-    // 干扰项池：全表按词性分组
-    const pool = new Map();
+    // 干扰项池：全表按词性分组（同词性优先）；allZh 是全表所有释义，短干扰项不够时从这里补
+    const pool = new Map(), allZh = [...new Set(table.map((s) => s.zh))];
     for (const s of table) { if (!pool.has(s.pos)) pool.set(s.pos, new Set()); pool.get(s.pos).add(s.zh); }
     // 星火真题义项（shengyi）优先，那些词不重复出柯林斯义项题
     const syTerms = new Set(safeJson(D('_系统/app/cards/shengyi.json')).map((c) => c.term));
@@ -169,14 +170,18 @@ const safeJson = (f) => { try { const j = JSON.parse(fs.readFileSync(f, 'utf8'))
         // 这是义项题真正的考点（court: 法庭 / 球场 / 王宫 / 讨好）。不足 4 项才拿别的词补，
         // 且限制长度差（「一次偷得之量」这种一眼可排除，等于没有干扰）。
         if (s.zh.length > 16) return;                         // 义项太长当选项没法读
-        const own = ss.filter((x) => x.zh !== s.zh).map((x) => x.zh).slice(0, 2);
-        const need = 4 - 1 - own.length;
-        const mine = fullZh.get(term) || new Set();
-        const others = [...(pool.get(s.pos) || [])]
-          .filter((z) => z !== s.zh && !mine.has(z) && Math.abs(z.length - s.zh.length) <= 3)
-          .sort((a, b) => h32(term + a) - h32(term + b))
-          .slice(0, need);
-        const options = [s.zh, ...own, ...others].slice(0, 4);
+        // 干扰项两层：① 1 个跨词性的兄弟义项（同词性字面不重合也可能同义，放一起两个都对）；② 别的词同词性释义补齐。
+        // 长度不硬卡「和答案差不多」—— 那样 89% 的题四个选项一样长，干扰项全变成语义无关的短词，等于白给。
+        // 改成**让答案的长度排名随机**：答案在这四项里排第几长由哈希定，挑够比它长 / 比它短的干扰项，
+        // 于是「总选最短」或「总选最长」都蒙不到（老版本 52% 的题挑最短就对）。
+        const own = ss.filter((x) => x.zh !== s.zh && x.pos !== s.pos).map((x) => x.zh).slice(0, 1);
+        const mine = fullZh.get(term) || new Set(), okz = (z) => z !== s.zh && !mine.has(z) && !own.includes(z);
+        const same = [...(pool.get(s.pos) || [])].filter(okz);                       // 同词性优先：语义距离近，干扰更实
+        const order = [...same, ...allZh.filter((z) => okz(z) && !same.includes(z))]; // 不够时放开到全表 —— 选项只有中文，看不出词性
+        // 干扰项一律取「和答案长度最接近」的：37.8% 的答案本身就是两字短释义、全表也没有更短的词可配，
+        // 所以「排第几长」没法靠挑选项解决。让长度全部贴近答案，长度就彻底不成线索（老版本 52% 挑最短就对）。
+        const near = order.map((z) => [Math.abs(z.length - s.zh.length), z]).sort((a, b) => a[0] - b[0] || h32(term + a[1]) - h32(term + b[1])).map((x) => x[1]);
+        const options = [s.zh, ...own, ...near.slice(0, 3)].slice(0, 4);
         if (options.length < 4) return;                       // 凑不满 4 项不出，宁缺毋滥
         cards.push({
           id: `sn-${term}-${k + 1}`, sub: 'sn', ability: 'reading', kind: 'choice',

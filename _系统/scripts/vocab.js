@@ -19,7 +19,7 @@ const SUB = { word: '词汇/词卡', gap: '词汇/缺口', log: '_系统/logs', 
 const R = { qid: 'Q\\d+', stem: '题目', right: '正确答案', raw: '原文', mine: '我的答案', why: '错因', newCap: 20 };
 const KINDS = ['reading', 'listening', 'writing', 'speaking'], RATES = ['again', 'hard', 'good', 'easy'], MASK = '____';
 const LVL = { again: 0, hard: 1, good: 2, easy: 3 }, STEP = { again: [1], hard: [2], good: [1, 3, 7, 15], easy: [2, 5, 12, 25] };
-const ORDER = ['term', 'exams', 'priority', 'cluster', 'level', 'streak', 'due', 'last', 'source', 'my_example', 'my_note'], SEG = { note: 'notes', drill: 'notes', reuse: 'notes', sense: 'senses' };
+const ORDER = ['term', 'exams', 'priority', 'cluster', 'level', 'streak', 'due', 'last', 'source', 'my_example', 'my_note'], SEG = { note: 'notes', drill: 'notes', reuse: 'notes' };
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
 
 // ---------- frontmatter ----------
@@ -68,20 +68,9 @@ const sampleIdx = () => { const m = new Map(); for (const n of ['writing', 'list
 /** 词 → 一句真句子：词卡没写主例句也照样有例句 */
 const sampleFor = (c, term, idx) => { const t = String((c.reveal || {})['原文'] || c.text || c.context || '').replace(/_{2,}/g, term); return c.en || c.sample || doc(term).sample || idx.get(term) || (!term || !t ? '' : t.split(/(?<=[.!?])\s+/).find((s) => rx(term).test(s)) || ''); };
 const sampleOf = (term) => { const s = doc(term).sample; if (s) return s; const c = ['writing', 'reading', 'listening'].map((n) => json(n).find((x) => (x.term || '') === term && (x.sample || x.audio || x.context))).find(Boolean); return c ? one(c.sample || c.audio || c.context) : ''; };
-/** 义项进度一行：state.senses 里存的是对象（scanLogs 产出），老版本可能是数组，两种都认 */
-const snRow = (v) => (!v ? { level: 0, streak: 0, due: '' } : Array.isArray(v)
-  ? { level: Number(v[0] || 0), streak: Number(v[1] || 0), due: String(v[2] || '') }
-  : { level: Number(v.level || 0), streak: Number(v.streak || 0), due: String(v.due || '') });
-/** 没测过的义项优先，其次到期最早；都没到期就 -1 */
-const pickSense = (term, n, sn) => {
-  const rows = [...Array(n)].map((_, i) => snRow(sn[`s-${term}-${i}`]));
-  if (rows.every((r) => !r.due)) return 0;                        // 全新词从第一义项起，别一上来就考第二义项
-  const fresh = rows.findIndex((r) => !r.due); if (fresh >= 0) return fresh;
-  const soon = rows.map((r, i) => [r.due, i]).filter(([du]) => du && du <= day()).sort((a, b) => a[0].localeCompare(b[0]))[0];
-  return soon ? soon[1] : -1;
-};
-/** 同词的其它义项绝不做干扰项，否则两个都对 */
-const senseCard = (c, term, senses, i) => { const ds = (c.distractors || []).filter((x) => !senses.includes(x)).slice(0, 3), pool = ds.length === 3 ? [senses[i], ...ds] : [senses[i], ...poolZh('reading', senses[i], 3, term).filter((x) => !senses.includes(x) && x !== senses[i])].slice(0, 4), m = mix(`s-${term}-${i}`, pool, 0); return Object.assign({}, c, { question: i === 0 ? `${term} 最常用的意思是：` : `${term} 除了「${senses[0]}」，还可以表示：`, options: m.options, answer: m.answer, senseIdx: i, zh: senses.join('；'), reveal: { 义项: senses.map((s, k) => `${k + 1}. ${s}`).join('　'), 例句: doc(term).sample } }); };
+// 义项题只有一条路：senses.json 的 sn-* 卡（柯林斯一句一义项，from=drill，进度走 notes 段）。
+// 原来还有一条「拿词卡核心义拆成 s-* 再按义项单独记进度」的老路径，两套口径并存、
+// 同词出两道义项题、state.senses 还和 buildQueue 的读法对不上（一练就崩）——整条删掉了。
 
 // ---------- 状态 ----------
 const stateFile = () => d(SUB.log, 'state.json'), saveState = (st) => (put(stateFile(), JSON.stringify(st) + '\n'), st);
@@ -91,14 +80,14 @@ let LOG = null;
 function scanLogs() {
   const dir = d(SUB.log), files = has(dir) ? fs.readdirSync(dir).filter((x) => /^review-\d{4}-\d{2}\.jsonl$/.test(x)).sort() : [], key = files.map((f) => `${f}:${fs.statSync(path.join(dir, f)).mtimeMs}`).join('|');
   if (LOG && LOG.key === key) return LOG.v;
-  const note = {}, sense = {}, audio = {}, rows = [];
-  for (const f of files) for (const l of read(path.join(dir, f)).split('\n')) { if (!l.trim()) continue; try { const r = JSON.parse(l), t = r.term || r.wordId, row = { level: r.level, streak: r.streak, due: r.due, last: String(r.ts).slice(0, 10), ability: r.ability }; if (r.ts && r.rating) rows.push(r); if (r.cardId && /^s-/.test(r.cardId)) sense[r.cardId] = row; else if (r.cardId) note[r.cardId] = row; if (r.ability === 'listening' && t) audio[t] = [Number(r.level ?? r.reps ?? 1), Number(r.streak ?? 0), String(r.due || '')]; } catch { } }
-  return (LOG = { key, v: { note, sense, audio, rows } }).v;
+  const note = {}, audio = {}, rows = [];
+  for (const f of files) for (const l of read(path.join(dir, f)).split('\n')) { if (!l.trim()) continue; try { const r = JSON.parse(l), t = r.term || r.wordId, row = { level: r.level, streak: r.streak, due: r.due, last: String(r.ts).slice(0, 10), ability: r.ability }; if (r.ts && r.rating) rows.push(r); if (r.cardId) note[r.cardId] = row; if (r.ability === 'listening' && t) audio[t] = [Number(r.level ?? r.reps ?? 1), Number(r.streak ?? 0), String(r.due || '')]; } catch { } }
+  return (LOG = { key, v: { note, audio, rows } }).v;
 }
 /** 词卡目录指纹：数量 + 最新 mtime */
 const cardScan = () => { const dir = d(SUB.word); if (!has(dir)) return { n: 0, newest: 0, paths: [] }; const paths = fs.readdirSync(dir).filter((f) => f.endsWith('.md')).map((f) => path.join(dir, f)); return { n: paths.length, newest: paths.reduce((a, p) => Math.max(a, fs.statSync(p).mtimeMs), 0), paths }; };
 const rebuild = () => {   // 丢了就从 append-only 日志长回来
-  const prev = safe(() => JSON.parse(read(stateFile())), null) || {}, sc = cardScan(), lg = scanLogs(), st = { n: sc.n, newest: sc.newest, words: [], audio: Object.assign(lg.audio, prev.audio || {}), notes: Object.keys(prev.notes || {}).length ? prev.notes : lg.note, senses: Object.assign(lg.sense, prev.senses || {}) };
+  const prev = safe(() => JSON.parse(read(stateFile())), null) || {}, sc = cardScan(), lg = scanLogs(), st = { n: sc.n, newest: sc.newest, words: [], audio: Object.assign(lg.audio, prev.audio || {}), notes: Object.keys(prev.notes || {}).length ? prev.notes : lg.note };
   for (const p of sc.paths) { const fm = parseFm(read(p)) || {}; st.words.push([String(fm.term || path.basename(p, '.md')), Number(fm.level || 0), Number(fm.streak || 0), String(fm.due || '')]); }
   return saveState(st);
 };
@@ -204,7 +193,7 @@ const gapIndex = () => { const idx = new Map(), dir = d(SUB.gap); if (has(dir)) 
 
 // ---------- 队列：笔记 / 到期 / 缺口 / 新词 轮转，同源不连着出 ----------
 function buildQueue(ability, limit) {
-  const st = state(), gap = gapIndex(), ws = wordState(st), audio = st.audio || {}, prog = st.notes || {}, sn = st.senses || {}, idx = sampleIdx(), b = { note: [], sy: [], sn: [], due: [], gap: [], new: [], reuse: [] };
+  const st = state(), gap = gapIndex(), ws = wordState(st), audio = st.audio || {}, prog = st.notes || {}, idx = sampleIdx(), b = { note: [], sy: [], sn: [], due: [], gap: [], new: [], reuse: [] };
   const push = (why, c, row) => b[why].push(Object.assign({ c, key: c.id || c.term, why, src: c.src || c.where || c.id || c.term || why }, row));
   if (ability === 'writing') {
     const lv = (t) => Number((ws.get(t) || {}).level || 0), late = (x) => (x.due && x.due <= day() ? 0 : 1), A = [], B = [], C = [];
@@ -215,10 +204,6 @@ function buildQueue(ability, limit) {
     b.new = []; while (A.length || B.length || C.length) { if (A.length) b.new.push(A.shift()); if (B.length) b.new.push(B.shift()); if (C.length) b.new.push(C.shift()); if (B.length) b.new.push(B.shift()); }
   } else {
     let relN = 0, syN = 0, snN = 0; const snSeen = new Set();
-    // 义项已到期、且词卡还在的词：本轮交给义项卡，词卡本体重叠出就会同词两道义项题
-    const snKeyTerm = (k) => k.replace(/^s-(.*)-\d+$/, '$1'), snKeyIdx = (k) => Number(k.replace(/^.*-(\d+)$/, '$1'));
-    const snDue = new Set(Object.keys(sn).filter((k) => { const r = snRow(sn[k]), t = snKeyTerm(k); return r.due && r.due <= day() && ws.has(t) && sensesOf(t).length > snKeyIdx(k); }).map(snKeyTerm));
-    snDue.forEach((t) => snSeen.add(t));          // 同一词本轮只出一种义项，别和 sn 桶撞
     for (const c0 of stock(ability)) {
       const key0 = c0.id || c0.term; if (!key0) continue;
       if (c0.from === 'note' || c0.from === 'drill') {               // 错题卡 / 辨析卡 / 熟词生义识义卡：进度在 notes 段，到期才出
@@ -234,18 +219,9 @@ function buildQueue(ability, limit) {
         continue;
       }
       const term = String(c0.term || key0), w = ws.get(term); if (!w) continue;
-      if (snDue.has(term)) continue;
-      const senses = ability === 'reading' && c0.kind === 'choice' && !c0.context && sensesOf(term).length > 1 ? sensesOf(term) : [], si = senses.length ? pickSense(term, senses.length, sn) : -1;
-      const c = si >= 0 ? senseCard(c0, term, senses, si) : c0, key = si >= 0 ? `s-${term}-${si}` : key0;
-      const sv = si >= 0 ? snRow(sn[key]) : null;
-      const [l, sk, du] = si >= 0 ? [sv.level, sv.streak, sv.due] : ability === 'listening' ? (audio[term] || [0, 0, '']) : [w.level, w.streak, w.due];
-      const row = { due: String(du || ''), level: l, streak: sk, term, senseIdx: si };
-      if (gap.has(term) && sk < 3) push('gap', c, row); else if (du && du <= day()) push('due', c, row); else if (!l && !du) push('new', c, row);
-    }
-    for (const [key, row] of Object.entries(sn)) {                   // 义项自己到期了单独出，不等词卡到期
-      if (!row.due || row.due > day()) continue;
-      const term = key.replace(/^s-(.*)-\d+$/, '$1'), i = Number(key.replace(/^.*-(\d+)$/, '$1')), senses = sensesOf(term);
-      if (ws.has(term) && senses.length > i) push('due', senseCard({ kind: 'choice', id: `s-${term}-${i}`, term, ability: 'reading' }, term, senses, i), { due: row.due, level: row.level, streak: row.streak, term, senseIdx: i });
+      const [l, sk, du] = ability === 'listening' ? (audio[term] || [0, 0, '']) : [w.level, w.streak, w.due];
+      const row = { due: String(du || ''), level: l, streak: sk, term };
+      if (gap.has(term) && sk < 3) push('gap', c0, row); else if (du && du <= day()) push('due', c0, row); else if (!l && !du) push('new', c0, row);
     }
     const byK = byHash('');
     b.note.sort((x, y) => (x.due || '0').localeCompare(y.due || '0')); b.gap.sort((x, y) => x.streak - y.streak);
@@ -270,7 +246,7 @@ function buildQueue(ability, limit) {
     }
     if (!got) break;
   }
-  return out.map((r) => { const c = r.c, term = c.term || c.word || '', o = doc(term || c.word); return Object.assign({}, c, { id: r.key, term, why: r.why, due: r.due || '', level: r.level || 0, streak: r.streak || 0, from: r.senseIdx >= 0 ? 'sense' : c.from, senseIdx: r.senseIdx >= 0 ? r.senseIdx : undefined, gapZh: r.why === 'gap' ? (gap.get(r.term) || {}).zh || '' : '', zh: c.zh || o.zh, links: c.links || o.links, sample: sampleFor(c, term, idx) }); });
+  return out.map((r) => { const c = r.c, term = c.term || c.word || '', o = doc(term || c.word); return Object.assign({}, c, { id: r.key, term, why: r.why, due: r.due || '', level: r.level || 0, streak: r.streak || 0, gapZh: r.why === 'gap' ? (gap.get(r.term) || {}).zh || '' : '', zh: c.zh || o.zh, links: c.links || o.links, sample: sampleFor(c, term, idx) }); });
 }
 const todayCount = (ability) => scanLogs().rows.filter((r) => String(r.ts || '').slice(0, 10) === day() && (!ability || r.ability === ability)).length;
 
@@ -285,7 +261,7 @@ function record(b) {
     if (!id) throw new Error('缺 cardId');
     const cur = (st[seg] = st[seg] || {})[id] || {}; nx = next(cur.level, cur.streak, rating);
     st[seg][id] = { level: nx.level, streak: nx.streak, due: nx.due, last: day(), ability }; saveState(st);
-    rec = { ts, cardId: id, ability, rating, ...nx }; if (b.from === 'sense') rec.term = term || id.replace(/^s-(.*)-\d+$/, '$1');
+    rec = { ts, cardId: id, ability, rating, ...nx };
   } else {
     if (!term || /[\\/]|\.\./.test(term) || !has(WF(term))) throw new Error(`找不到词卡 ${term}`);
     if (ability === 'listening') {                                     // 听力单开一条曲线，不动词卡 md
