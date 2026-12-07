@@ -250,7 +250,11 @@ function buildQueue(ability, limit, opt) {
         continue;
       }
       const term = String(c0.term || key0), w = ws.get(term); if (!w) continue;
-      const [l, sk, du] = ability === 'listening' ? (audio[term] || [0, 0, '']) : [w.level, w.streak, w.due];
+      // 听力：自己有独立曲线（audio），但**不能把「阅读已学会的词」当新词**。
+      // 听力题库 120 个词 100% 与阅读重叠，老写法只看 audio，于是 foundation(阅读 level 2)
+      // 这类词天天被当成 listening 新词重学，一天 7 个新词名额全是复用词、真生词一个没进。
+      // 现在：audio 没记录时沿用阅读的进度 —— 学过的词等同一个 due（当复习），没学过的才排新词。
+      const [l, sk, du] = ability === 'listening' ? (audio[term] || (w.level || w.due ? [w.level, w.streak, w.due] : [0, 0, ''])) : [w.level, w.streak, w.due];
       const row = { due: String(du || ''), level: l, streak: sk, term };
       if (gap.has(term) && sk < 3) push('gap', c0, row); else if (du && du <= day()) push('due', c0, row); else if (!l && !du) push('new', c0, row);
     }
