@@ -106,17 +106,22 @@ const safeJson = (f) => { try { const j = JSON.parse(fs.readFileSync(f, 'utf8'))
       return am - bm || ((KIND_ORDER[a.pos] ?? 9) - (KIND_ORDER[b.pos] ?? 9));
     });
 
-    // 合并义项：去标点后**完全相同**或**一方是另一方的子串**才算同一个义项。
-    //   合并：front「前面 / 前面的」、appeal「吸引力 / 有吸引力」、component「组成部分 / 组成的」？
+    // 合并义项：去标点后**完全相同**、**一方是另一方的子串**、**去「的/地/得」后相同**、
+    // 或**括号前的主释义相同**，才算同一个义项。
+    //   合并：front「前面 / 前面的」、appeal「吸引力 / 有吸引力」、
+    //         awkward「令人尴尬的 / 令人尴尬地」（只差词性标记，选项里同框两个都对）、
+    //         approximate「大概的(数字、时间…) / 大概的(观点…)」（括号里是用法注解，不是另一个义项）
     //   不合并：active「好动的 / 积极主动的」—— 只共享「动的」两个字，但是两个意思；
-    //           active「好动的 / 积极的 / 活性的」、court「法庭 / 球场 / 王宫」都要各自出题。
+    //           administration「行政工作；管理工作 / 管理层；行政部门」—— 工作 vs 部门/人，是两件事。
     // 早先按「共享一个双字」合并，会把「好动的」和「积极主动的」并成一张，那是错的方向。
     const strip = (z) => String(z).replace(/[，,、；;（）()\s]/g, '');
+    const corez = (z) => strip(z).replace(/[的地得]/g, '');                      // 差个词性标记不算两个义项
+    const headz = (z) => { const h = strip(String(z).replace(/^[（(][^）)]*[）)]/, '').split(/[（(]/)[0]); return h.length >= 2 ? h : ''; };
+    const sameSense = (a, b) => { const A = strip(a), B = strip(b); return A === B || A.includes(B) || B.includes(A) || corez(a) === corez(b) || (headz(a) && headz(a) === headz(b)); };
     const merged = [];
     for (const s of senses) {
-      const A = strip(s.zh);
-      const hit = merged.find((m) => { const B = strip(m.zh); return A === B || A.includes(B) || B.includes(A); });
-      if (hit) { if (strip(hit.zh) !== A) hit.alias.push(s.zh); hit.n += s.n; }
+      const hit = merged.find((m) => sameSense(s.zh, m.zh));
+      if (hit) { if (strip(hit.zh) !== strip(s.zh) && !hit.alias.includes(s.zh)) hit.alias.push(s.zh); hit.n += s.n; }
       else merged.push(Object.assign({}, s, { alias: [] }));
     }
 

@@ -106,10 +106,13 @@ const cardFile = (n) => d(SUB.cards, `${n}.json`), byHash = (k) => (a, b) => h32
 const json = (n) => safe(() => { const j = JSON.parse(read(cardFile(n))); return Array.isArray(j.cards) ? j.cards : []; }, []);
 /** 选项打乱：正确答案不一定在第几个，刷新也不泄漏 */
 const mix = (id, options, answer) => { const right = options[answer], others = options.filter((_, i) => i !== answer).sort(byHash(id)), slot = h32(id) % options.length, out = []; for (let i = 0, k = 0; i < options.length; i++) out.push(i === slot ? right : others[k++]); return { options: out, answer: slot }; };
+/** 固定打散：按 id 的 hash 排一次，之后就稳定。drill 三类库存是按字母排的 json，
+ *  配额只取「遍历到的前 N 张」，不打散就永远是 A 开头那几个词，后面几百张一辈子轮不到 */
+const shuf = (arr) => arr.map((c) => [h32(String(c.id || c.term || '')), c]).sort((a, b) => a[0] - b[0] || String(a[1].id || a[1].term).localeCompare(String(b[1].id || b[1].term))).map((x) => x[1]);
 function stock(ability) {
   // 义项卡（柯林斯句 → 一义一项）覆盖的词，其「X 的意思是」自动卡不再出，否则同一词两道释义题
   const snTerms = new Set(json('senses').map((c) => c.term));
-  const take = (c, from) => Object.assign({}, c, { from }), raw = [...json(ability).filter((c) => c && (!c.ability || c.ability === ability)).map((c) => take(c, 'card')), ...json('custom').filter((c) => (!c.ability || c.ability === ability) && !(snTerms.has(c.term) && /的意思是/.test(String(c.question || '')))).map((c) => Object.assign({}, c, { from: 'word', custom: true })), ...(ability === 'reading' ? [...json('mined').filter((c) => c.ability === 'reading').map((c) => take(c, 'note')), ...json('rel').map((c) => take(c, 'drill')), ...json('shengyi').map((c) => take(c, 'drill')), ...json('senses').map((c) => take(c, 'drill'))] : [])];
+  const take = (c, from) => Object.assign({}, c, { from }), raw = [...json(ability).filter((c) => c && (!c.ability || c.ability === ability)).map((c) => take(c, 'card')), ...json('custom').filter((c) => (!c.ability || c.ability === ability) && !(snTerms.has(c.term) && /的意思是/.test(String(c.question || '')))).map((c) => Object.assign({}, c, { from: 'word', custom: true })), ...(ability === 'reading' ? [...json('mined').filter((c) => c.ability === 'reading').map((c) => take(c, 'note')), ...shuf(json('rel')).map((c) => take(c, 'drill')), ...shuf(json('shengyi')).map((c) => take(c, 'drill')), ...shuf(json('senses')).map((c) => take(c, 'drill'))] : [])];
   return raw.map((c) => { const kind = /^cloze/.test(String(c.type || '')) ? 'cloze' : c.audio ? 'listen' : Array.isArray(c.options) ? 'choice' : 'output'; return Array.isArray(c.options) && typeof c.answer === 'number' ? Object.assign({ kind }, c, mix(`${ability}|${c.id || c.term}`, c.options, c.answer)) : Object.assign({ kind }, c); });
 }
 
@@ -230,16 +233,20 @@ function buildQueue(ability, limit, opt) {
     let relN = 0, syN = 0, snN = 0; const snSeen = new Set();
     for (const c0 of stock(ability)) {
       const key0 = c0.id || c0.term; if (!key0) continue;
-      if (c0.from === 'note' || c0.from === 'drill') {               // 错题卡 / 辨析卡 / 熟词生义识义卡：进度在 notes 段，到期才出
-        if (c0.sub === 'sy') { if (++syN > 6) continue; }             // 识义卡单独配额，别跟辨析卡挤
-        else if (c0.sub === 'sn') {                                   // 义项卡：同一个词本轮只出一种义项，别一天撞四次 account
+      if (c0.from === 'note' || c0.from === 'drill') {               // 错题卡 / 辨析卡 / 识义卡 / 义项卡：进度在 notes 段，到期才出
+        const s = prog[key0] || {}, sdue = String(s.due || '');
+        // 先判到期、再算配额。老写法反了：没到期的卡先 ++ 吃掉名额，而遍历顺序是固定的，
+        // 结果 rel 172 张里只有排在最前的那 3 张（恰好未到期）占位，其余 169 张永远轮不到；
+        // sy 61 张只出得来 1 张；sn 每天都还是同一批 8 个词。
+        if (sdue && sdue > day()) continue;
+        if (c0.sub === 'sy') { if (syN++ >= 6) continue; }             // 识义卡单独配额，别跟辨析卡挤
+        else if (c0.sub === 'sn') {                                    // 义项卡：同一个词本轮只出一种义项，别一天撞四次 account
           if (snSeen.has(c0.term)) continue;
-          if (++snN > 8) continue;
+          if (snN++ >= 8) continue;
           snSeen.add(c0.term);
         }
-        else if (c0.from === 'drill' && ++relN > 3) continue;         // 辨析卡每轮最多 3 张，不会一次糊上来
-        const s = prog[key0] || {}, sdue = String(s.due || '');
-        if (!sdue || sdue <= day()) push(c0.sub === 'sy' ? 'sy' : c0.sub === 'sn' ? 'sn' : 'note', c0, { due: sdue, level: Number(s.level || 0), streak: Number(s.streak || 0) });
+        else if (c0.from === 'drill' && relN++ >= 3) continue;         // 辨析卡每轮最多 3 张，不会一次糊上来
+        push(c0.sub === 'sy' ? 'sy' : c0.sub === 'sn' ? 'sn' : 'note', c0, { due: sdue, level: Number(s.level || 0), streak: Number(s.streak || 0) });
         continue;
       }
       const term = String(c0.term || key0), w = ws.get(term); if (!w) continue;
@@ -597,7 +604,7 @@ const lanUrl = (port) => {                                                      
   return `http://${real || 'localhost'}:${port}`;
 };
 function cmdServe(o) {
-  const port = Number(o.port || 8787), limit = Number(o.limit || 30), APP = d(SUB.app);
+  const port = Number(o.port || 8787), limit = Number(o.limit || 40), APP = d(SUB.app);
   const TOKEN = o.noToken ? '' : one(o.token !== undefined && o.token !== true ? o.token : safe(() => JSON.parse(read(CFG())).serveToken, ''));   // --no-token 或 --token= 关闭；--token=xxx 覆盖
   const qs = TOKEN ? `?token=${encodeURIComponent(TOKEN)}` : '';
   try { cmdMine({ quiet: true }); } catch (e) { console.warn(`  ⚠ 抽卡跳过：${e.message}`); }
@@ -642,7 +649,7 @@ function cmdServe(o) {
 
 /** publish：把今天四类队列打包成快照推上云。buildQueue 只在电脑上跑，手机读这份练。 */
 async function cmdPublish(o) {
-  const c = cfg(), d0 = day(), limit = Number(o.limit || 30), payload = {};
+  const c = cfg(), d0 = day(), limit = Number(o.limit || 40), payload = {};
   // 两趟：先问各能力「今天想要多少新词」，再按全局总量 25 分配，最后按分配额真排。
   // 复习占位多的能力自动少拿（want 已扣掉 limit-revN），复习少的自动多拿 —— 熟词一毕业就让位给新词。
   const want = {};
@@ -664,7 +671,7 @@ async function cmdPublish(o) {
 const CMDS = { mine: cmdMine, serve: cmdServe, speak: cmdSpeak, sync: cmdSync, publish: cmdPublish, add: cmdAdd, ex: cmdEx, backup: cmdBackup };
 function main(argv) {
   const [cmd, ...rest] = argv;
-  if (!CMDS[cmd]) { console.log(['用法: node vocab.js <mine|serve|speak|sync|publish|add|ex|backup>', '  mine                      错题 / 关系词 → 卡片', '  serve  --port 8787 --limit 30 --local --open --no-token', '  sync   --device 笔记本 --dry-run --fresh      本地 ⇄ Supabase（日志上行 / 待合并下行 / 顺带发布队列）', '  publish --limit 30 --dry-run                 只把今日队列快照推上云（手机外网练）', '  add    --file 清单.json --dry-run --update    批量加词：term/zh/exams/priority/distractors/example', '  ex     --file 例句.json --dry-run --force     只写主例句 + 译文：term/en/zh', '  backup --keep 3                              快照 词汇/ + cards/ + logs/ 到 _系统/backup/', '  speak  --in 诊断.json  --date 2026-12-05'].join('\n')); process.exit(1); }
+  if (!CMDS[cmd]) { console.log(['用法: node vocab.js <mine|serve|speak|sync|publish|add|ex|backup>', '  mine                      错题 / 关系词 → 卡片', '  serve  --port 8787 --limit 40 --local --open --no-token', '  sync   --device 笔记本 --dry-run --fresh      本地 ⇄ Supabase（日志上行 / 待合并下行 / 顺带发布队列）', '  publish --limit 40 --dry-run                 只把今日队列快照推上云（手机外网练）', '  add    --file 清单.json --dry-run --update    批量加词：term/zh/exams/priority/distractors/example', '  ex     --file 例句.json --dry-run --force     只写主例句 + 译文：term/en/zh', '  backup --keep 3                              快照 词汇/ + cards/ + logs/ 到 _系统/backup/', '  speak  --in 诊断.json  --date 2026-12-05'].join('\n')); process.exit(1); }
   const o = args(rest);
   if (o.vault) V = path.resolve(String(o.vault));
   const cf = safe(() => JSON.parse(read(d('_系统/config.json'))), {});
