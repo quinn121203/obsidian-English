@@ -36,10 +36,15 @@ jobs:
       - name: 生成发布目录
         run: |
           mkdir -p _site
-          cp -r _系统/app/. _site/
+          rsync -a --exclude '.bak' --exclude 'cards' _系统/app/ _site/
+          # build.json = 这一版的 commit 短哈希。index.html 是永不改动的启动器，
+          # 它先读这个文件拿到 v，再按 style.css?v= / app.js?v= 去拉资源。
+          # 只要重新部署一次，v 就变，浏览器一定重新下载 —— 手机端从此不用清网站数据。
+          printf '{"v":"%s","at":"%s"}' "$(git rev-parse --short HEAD)" "$(date -u +%FT%TZ)" > _site/build.json
           touch _site/.nojekyll
           du -sh _site
           ls -la _site
+          cat _site/build.json
 
       - name: 推到 gh-pages
         env:
