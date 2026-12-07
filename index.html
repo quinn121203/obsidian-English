@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
+<meta name="theme-color" content="#5FAEA0"><meta name="apple-mobile-web-app-capable" content="yes">
+<title>英语卡</title>
+<style>
+/* 只放「样式到位之前」要用的：底色 + 版本角标。真正的样式在 style.css（带 ?v= 版本号，永不撞缓存） */
+html{background:#F4FAF8}
+@media (prefers-color-scheme:dark){html{background:#101A18}}
+#vtag{position:fixed;right:10px;bottom:calc(8px + env(safe-area-inset-bottom));font:500 10.5px/1 ui-monospace,Menlo,monospace;
+  color:#6B8A84;opacity:.5;pointer-events:none;letter-spacing:.3px;z-index:9}
+</style>
+</head>
+<body>
+<header><div class="tabs">
+  <button class="tab" data-a="reading">阅读</button><button class="tab" data-a="listening">听力</button>
+  <button class="tab" data-a="writing">写作</button><button class="tab" data-a="speaking">口语</button>
+  <button class="tab" data-a="chat">对话</button>
+</div><button class="pill" id="pend">待传</button><button class="pill" id="openset">···</button></header>
+<div class="prog"><i id="pf"></i></div>
+<main id="stage"></main>
+<footer id="hint"></footer>
+
+<div class="sheet" id="set"><div class="in">
+  <h2>同步 · 设置</h2>
+  <div class="kv"><span>手机打开</span><b id="net">—</b></div>
+  <div class="kv"><span>今天已练</span><b id="done">—</b></div>
+  <div class="kv"><span>待补交</span><b id="pnum">0 条</b></div>
+  <div class="kv"><span>说不出来的词</span><b id="gnum">—</b></div>
+  <div class="kv"><span>前端版本</span><b id="ver">—</b></div>
+  <button class="btn" id="copyNet">复制手机地址</button><button class="btn" id="openadd">加一个词</button>
+  <button class="btn" id="flushbtn">立即补交</button><button class="btn" id="exportbtn">导出未传记录（.jsonl）</button>
+  <p class="aside" style="margin:12px 0 0">评分当场写回 <code>词汇/词卡/*.md</code>；句型卡记在 <code>state.json</code>。
+    断网先存手机，右上角变「待传 N」，回网点一下补交；一直连不上就导出，把 <code>.jsonl</code> 丢进 <code>_系统/inbox/</code>。</p>
+</div></div>
+
+<div class="sheet" id="add"><div class="in">
+  <h2>加一个词</h2>
+  <input class="fill" id="at" placeholder="英文词 / 短语" autocapitalize="off" spellcheck="false">
+  <input class="fill" id="az" placeholder="中文释义（答完卡片会显示）">
+  <input class="fill" id="ae" placeholder="例句（留空就从你的材料里捞一句）" autocapitalize="off" spellcheck="false">
+  <button class="btn" id="adobtn">加入词库</button>
+  <p class="aside" style="margin:12px 0 0">写进 <code>词汇/词卡/&lt;词&gt;.md</code>：核心义 + 主例句 + 双链。例句里出现的旧词自动连上（正反各一条），
+    卡片存 <code>custom.json</code>，进「阅读」新词最前。</p>
+</div></div>
+
+<div class="sheet" id="login"><div class="in">
+  <h2>手机远程模式</h2>
+  <input class="fill" id="lemail" type="email" placeholder="Supabase 账号邮箱" autocapitalize="off" spellcheck="false">
+  <input class="fill" id="lpass" type="password" placeholder="密码">
+  <button class="btn" id="lbtn">登录</button>
+  <p class="aside" style="margin:12px 0 0">只有第一次要点。token 存在这台手机上，过期自动续，不用反复登。<br>
+    这里读的是电脑推上来的今日队列；练完的评分进 <code>vocab_pending</code>，回家跑一次 <code>sync</code> 就合进词卡。</p>
+</div></div>
+
+<div id="vtag">—</div>
+<script>
+/* 启动器：先问 build.json 今天构建的是哪个 commit，再按 ?v= 去拉对应的 style.css / app.js。
+   只要换一次部署，?v 就变，浏览器必然重新下载 —— 所以改完前端不用再清网站数据。
+   这段启动器本身几乎永远不改，被缓存 10 分钟也无所谓。 */
+(async function () {
+  var t = Date.now(), v = String(t);
+  try {
+    var r = await fetch('build.json?t=' + t, { cache: 'no-store' });
+    if (r.ok) { var j = await r.json(); if (j && j.v) v = j.v; }
+  } catch (e) {}
+  document.documentElement.dataset.v = v;
+  var tag = document.getElementById('vtag'); if (tag) tag.textContent = 'v ' + v;
+  var ve = document.getElementById('ver'); if (ve) ve.textContent = v;
+  var started = false;
+  function go() {
+    if (started) return; started = true;
+    var s = document.createElement('script'); s.src = 'app.js?v=' + v; document.body.appendChild(s);
+  }
+  var css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'style.css?v=' + v;
+  css.onload = css.onerror = go;
+  document.head.appendChild(css);
+  setTimeout(go, 2500);   // 样式卡住也不能让页面打不开
+})();
+</script>
+</body>
+</html>
