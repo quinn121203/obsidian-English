@@ -111,7 +111,9 @@ node _系统/scripts/vocab.js sync --device 笔记本      # 推 + 拉
 _系统/
   scripts/vocab.js      全部逻辑，单文件
   scripts/README.md     函数级说明
-  app/index.html        前端，单页，无框架
+  app/index.html        前端入口（4.7KB 启动器，见下）
+  app/style.css         样式，按 ?v= 加载
+  app/app.js            逻辑，按 ?v= 加载
   templates/word.md     词卡模板
   sql/schema.sql        Supabase 建表
 ```
@@ -122,7 +124,9 @@ vault 里的笔记结构是自由的，只要 `词汇/词卡/` 放词卡就行 �
 
 - **个人工具。** 按我自己的笔记习惯写的，没有为通用 vault 结构做适配，不承诺支持。想用就改 `SUB` 和那几处解析规则。
 - **没有自动化测试。** 靠 headless 浏览器断言 + 临时库跑一遍验证。
-- **前端 450 行单文件。** 刻意不拆、不用框架，因为要在手机上秒开。
+- **前端不拆框架，但拆文件。** 本来是一个 46KB 的 `index.html`。问题出在 GitHub Pages：它给 HTML 写死 `Cache-Control: max-age=600`，又不让自定义响应头，于是每次改前端都得在手机上清 Safari 网站数据，否则一直看旧页面。
+  现在 `index.html` 只剩 4.7KB，干一件事：读 `build.json` 拿到本次构建的 commit 短哈希，再按 `style.css?v=` / `app.js?v=` 拉资源。重新部署 → `v` 变 → URL 变 → 浏览器一定重新下载。
+  启动器本身几乎永不改动，被缓存也无所谓；`build.json` 拿不到就退回时间戳，页面照常打开。这样改完前端不用再清缓存。
 
 ## License
 
