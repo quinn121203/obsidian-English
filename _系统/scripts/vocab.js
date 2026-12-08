@@ -265,7 +265,7 @@ function allocNew(want, total) {
 /** opt = 数字（本能力新词上限）| 'probe'（只回报想要多少，不排队） */
 function buildQueue(ability, limit, opt) {
   const probe = opt === 'probe', quota = typeof opt === 'number' ? opt : Number(R.newCap || 0);
-  const st = state(), gap = gapIndex(), ws = wordState(st), audio = st.audio || {}, prog = st.notes || {}, idx = sampleIdx(), b = { note: [], sy: [], sn: [], due: [], gap: [], new: [], reuse: [] };
+  const st = state(), gap = gapIndex(), ws = wordState(st), audio = st.audio || {}, speak = st.speak || {}, prog = st.notes || {}, idx = sampleIdx(), b = { note: [], sy: [], sn: [], due: [], gap: [], new: [], reuse: [] };
   const push = (why, c, row) => b[why].push(Object.assign({ c, key: c.id || c.term, why, src: c.src || c.where || c.id || c.term || why }, row));
   if (ability === 'writing') {
     const lv = (t) => Number((ws.get(t) || {}).level || 0), late = (x) => (x.due && x.due <= day() ? 0 : 1), A = [], B = [], C = [];
@@ -284,6 +284,11 @@ function buildQueue(ability, limit, opt) {
         // 结果 rel 172 张里只有排在最前的那 3 张（恰好未到期）占位，其余 169 张永远轮不到；
         // sy 61 张只出得来 1 张；sn 每天都还是同一批 8 个词。
         if (sdue && sdue > day()) continue;
+        // 义项卡（sn-）/ 识义卡（sy-）考的是「一个**已经认识**的词还有哪些别的意思」，词卡没学过就先辨析义项，
+        // 等于倒着走：今天 9 张义项卡落在 presence / select / reform 上，6 张识义卡落在 universal / package 上，
+        // 这 15 个词一个都没进过新词队列。4032 张义项卡覆盖 1447 词，已学只有 22 词 → 真正配得上的只有 63 张。
+        // 所以这两类先过一道「词卡 level > 0」的闸；辨析卡（r-）是词与词的对比，不要求先学过。
+        if (c0.sub === 'sn' || c0.sub === 'sy') { const w0 = ws.get(String(c0.term || '')); if (!w0 || !(Number(w0.level) > 0)) continue; }
         if (c0.sub === 'sy') { if (syN++ >= 6) continue; }             // 识义卡单独配额，别跟辨析卡挤
         else if (c0.sub === 'sn') {                                    // 义项卡：同一个词本轮只出一种义项，别一天撞四次 account
           if (snSeen.has(c0.term)) continue;
@@ -299,7 +304,12 @@ function buildQueue(ability, limit, opt) {
       // 听力题库 120 个词 100% 与阅读重叠，老写法只看 audio，于是 foundation(阅读 level 2)
       // 这类词天天被当成 listening 新词重学，一天 7 个新词名额全是复用词、真生词一个没进。
       // 现在：audio 没记录时沿用阅读的进度 —— 学过的词等同一个 due（当复习），没学过的才排新词。
-      const [l, sk, du] = ability === 'listening' ? (audio[term] || (w.level || w.due ? [w.level, w.streak, w.due] : [0, 0, ''])) : [w.level, w.streak, w.due];
+      // 每个技能一条独立曲线（listening → audio，speaking → speak，其余走词卡本身）。
+      // 原来只有听力和阅读分开，口语跟阅读共用 md 里那条 level：同一个词一天在阅读和口语各评一次 good，
+      // 阶梯就从 1 直接跳到 3 —— 本该等 4 天，第二条记录直接推到 +10，间隔被提前拉长。
+      // 没有自己记录时拿词卡的现状当初值：练的是「听/说这个已经学过的词」，不该从 0 重来。
+      const chan = ability === 'listening' ? audio : ability === 'speaking' ? speak : null;
+      const [l, sk, du] = chan ? (chan[term] || (w.level || w.due ? [w.level, w.streak, w.due] : [0, 0, ''])) : [w.level, w.streak, w.due];
       const row = { due: String(du || ''), level: l, streak: sk, term };
       if (gap.has(term) && sk < 3) push('gap', c0, row); else if (du && du <= day()) push('due', c0, row); else if (!l && !du && !GRAM.has(term)) push('new', c0, row);
     }
@@ -362,10 +372,11 @@ function record(b) {
     rec = { ts, cardId: id, ability, rating, ...nx };
   } else {
     if (!term || /[\\/]|\.\./.test(term) || !has(WF(term))) throw new Error(`找不到词卡 ${term}`);
-    if (ability === 'listening') {                                     // 听力单开一条曲线，不动词卡 md
-      st.audio = st.audio || {};
-      const [l0, s0] = st.audio[term] || [0, 0, ''], n2 = next(l0, s0, rating);
-      st.audio[term] = [n2.level, n2.streak, n2.due]; saveState(st); nx = n2;
+    if (ability === 'listening' || ability === 'speaking') {          // 听觉 / 口语各开一条曲线，不动词卡 md
+      const box = (st[ability === 'listening' ? 'audio' : 'speak'] = st[ability === 'listening' ? 'audio' : 'speak'] || {});
+      const fmx = parseFm(read(WF(term))) || {};
+      const base = box[term] || [Number(fmx.level) || 0, Number(fmx.streak) || 0, fmx.due || ''], n2 = next(base[0], base[1], rating);
+      box[term] = [n2.level, n2.streak, n2.due]; saveState(st); nx = n2;
     } else {
       const text = read(WF(term)), fm = parseFm(text) || {}; nx = next(fm.level, fm.streak, rating);
       put(WF(term), writeFm(text, { level: nx.level, streak: nx.streak, due: nx.due, last: day() })); patchWord(st, term, nx, WF(term));
