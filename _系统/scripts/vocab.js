@@ -16,15 +16,20 @@ const args = (argv) => { const o = { _: [] }; for (let i = 0; i < argv.length; i
 
 // ---------- 配置：目录名 / 错题字段都能换 ----------
 const SUB = { word: '词汇/词卡', gap: '词汇/缺口', log: '_系统/logs', tpl: '_系统/templates', app: '_系统/app', cards: '_系统/app/cards', inbox: '_系统/inbox', wr: '写作', sp: '口语' };
-const NEW_SPLIT0 = { reading: 12, listening: 7, writing: 4, speaking: 2 };   // 基准，config 覆盖时以它为底
+const NEW_SPLIT0 = { reading: 5, listening: 2, writing: 1, speaking: 1 };   // 基准，config 覆盖时以它为底
+const LIMIT0 = { reading: 55, listening: 18, writing: 10, speaking: 12 };   // 每科每日上限，合计约 95 张（实际约 80 张，看库存）
 const R = {
   qid: 'Q\\d+', stem: '题目', right: '正确答案', raw: '原文', mine: '我的答案', why: '错因',
   newCap: 20,                                  // 单能力兜底上限（下面 newTotal 才是真配额）
-  newTotal: 25,                                // 一天所有能力加起来的新词总量 —— 真正该管的是这个数
+  newTotal: 9,                                 // 一天所有能力加起来的新词总量 —— 真正该管的是这个数
   newSplit: { ...NEW_SPLIT0 },                 // 基础份额，合计 = newTotal
 };
 const KINDS = ['reading', 'listening', 'writing', 'speaking'], RATES = ['again', 'hard', 'good', 'easy'], MASK = '____';
-const LVL = { again: 0, hard: 1, good: 2, easy: 3 }, STEP = { again: [1], hard: [2], good: [1, 3, 7, 15], easy: [2, 5, 12, 25] };
+const LVL = { again: 0, hard: 1, good: 2, easy: 3 };
+// 间隔阶梯。老版本 good 封顶 15 天、easy 封顶 25 天，且 hard 把 streak 归零只给 2 天 ——
+// 于是 46% 的复习把词打回 1-2 天循环，每个词永久占位、永不退役，一年后日复习涨到 700+ 张。
+// 现在 good/easy 一路拉到 180/240 天进入休眠，真正掌握的词退出日常队列，把位置让给新词。
+const STEP = { again: [1], hard: [4], good: [1, 4, 10, 25, 50, 180], easy: [2, 6, 15, 35, 70, 240] }, STREAK_MAX = 6;
 const ORDER = ['term', 'exams', 'priority', 'cluster', 'level', 'streak', 'due', 'last', 'source', 'my_example', 'my_note'], SEG = { note: 'notes', drill: 'notes', reuse: 'notes' };
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
 
@@ -99,7 +104,12 @@ const rebuild = () => {   // 丢了就从 append-only 日志长回来
 };
 const state = (check = true) => { const st = safe(() => JSON.parse(read(stateFile())), null); if (!st || !Array.isArray(st.words)) return rebuild(); if (!check) return st; const sc = cardScan(); return st.n === sc.n && st.newest === sc.newest ? st : rebuild(); };
 const patchWord = (st, term, nx, file) => { const i = st.words.findIndex((w) => w[0] === term); if (i >= 0) st.words[i] = [term, nx.level, nx.streak, nx.due]; else { st.words.push([term, nx.level, nx.streak, nx.due]); st.n = st.words.length; } if (file && has(file)) { const mt = fs.statSync(file).mtimeMs; if (mt > st.newest) st.newest = mt; } return saveState(st); };
-const next = (level, streak, rating) => { const r = LVL[rating], s = r >= 2 ? Math.min(Number(streak || 0) + 1, 4) : 0, t = STEP[rating]; return { level: r, streak: s, due: addDays(day(), t[Math.min(s, t.length - 1)]) }; };
+/** hard = 想起来了但费力：间隔拉到 4 天，但**不推翻**已积累的熟练度（老版本归零，等于永远出不去） */
+const next = (level, streak, rating) => {
+  const r = LVL[rating], s0 = Number(streak || 0), t = STEP[rating];
+  const s = r === 1 ? Math.min(s0, STREAK_MAX) : r >= 2 ? Math.min(s0 + 1, STREAK_MAX) : 0;
+  return { level: r, streak: s, due: addDays(day(), t[Math.min(s, t.length - 1)]) };
+};
 
 // ---------- 卡片 ----------
 const cardFile = (n) => d(SUB.cards, `${n}.json`), byHash = (k) => (a, b) => h32(a + k) - h32(b + k);
@@ -242,7 +252,7 @@ function buildQueue(ability, limit, opt) {
         if (c0.sub === 'sy') { if (syN++ >= 6) continue; }             // 识义卡单独配额，别跟辨析卡挤
         else if (c0.sub === 'sn') {                                    // 义项卡：同一个词本轮只出一种义项，别一天撞四次 account
           if (snSeen.has(c0.term)) continue;
-          if (snN++ >= 8) continue;
+          if (snN++ >= 9) continue;
           snSeen.add(c0.term);
         }
         else if (c0.from === 'drill' && relN++ >= 3) continue;         // 辨析卡每轮最多 3 张，不会一次糊上来
@@ -271,7 +281,7 @@ function buildQueue(ability, limit, opt) {
   const revN = b.note.length + b.due.length + b.gap.length + b.sy.length + b.sn.length + b.reuse.length;
   const wantNew = Math.min(b.new.length, Math.max(0, limit - revN));
   if (probe) return { newN: wantNew, revN };
-  if (quota > 0) b.new = b.new.slice(0, Math.min(quota, wantNew));
+  if (quota >= 0) b.new = b.new.slice(0, Math.max(0, Math.min(quota, wantNew)));   // quota=0 也要截（老写法 >0 才截，够 0 张却漏出十几张新词，还挤掉了到期复习）
   const order = ability === 'writing' ? ['reuse', 'new'] : ['note', 'due', 'gap', 'new', 'sy', 'sn', 'due', 'new', 'sy', 'sn', 'note'], out = [], seen = new Set();
   let last = '';
   while (out.length < limit) {
@@ -301,6 +311,10 @@ function record(b) {
   if (seg) {                                                           // 笔记卡 / 义项卡 / 旧词回炉：只写 state
     if (!id) throw new Error('缺 cardId');
     const cur = (st[seg] = st[seg] || {})[id] || {}; nx = next(cur.level, cur.streak, rating);
+    // 专项卡（辨析 r- / 识义 sy- / 义项 sn-）是「认知拓展」，不是「记忆维持」：答对一次就够，
+    // 之后靠词卡本身去复习。否则 4032 张义项卡跟着走间隔曲线，单它们就要吃掉 300+ 张/天的预算。
+    // 答错才留在短间隔里重来，答对即毕业（due 推到十年后，不再排队）。
+    if (/^(r|sy|sn)-/.test(id) && (rating === 'good' || rating === 'easy')) nx = { level: 3, streak: STREAK_MAX, due: addDays(day(), 3650) };
     st[seg][id] = { level: nx.level, streak: nx.streak, due: nx.due, last: day(), ability }; saveState(st);
     rec = { ts, cardId: id, ability, rating, ...nx };
   } else {
@@ -653,13 +667,14 @@ function cmdServe(o) {
 
 /** publish：把今天四类队列打包成快照推上云。buildQueue 只在电脑上跑，手机读这份练。 */
 async function cmdPublish(o) {
-  const c = cfg(), d0 = day(), limit = Number(o.limit || 40), payload = {};
-  // 两趟：先问各能力「今天想要多少新词」，再按全局总量 25 分配，最后按分配额真排。
-  // 复习占位多的能力自动少拿（want 已扣掉 limit-revN），复习少的自动多拿 —— 熟词一毕业就让位给新词。
+  const c = cfg(), d0 = day(), payload = {};
+  // 两趟：先问各能力「今天想要多少新词」，再按全局总量 9 分配，最后按分配额真排。
+  // 复习占位多的能力自动少拿（want 已扣掉 limit-revN），复习少的自动多拿 —— 熟词一休眠就让位给新词。
+  const lim = (k) => Number(o.limit || LIMIT0[k] || 40);
   const want = {};
-  for (const k of KINDS) want[k] = buildQueue(k, limit, 'probe').newN;
+  for (const k of KINDS) want[k] = buildQueue(k, lim(k), 'probe').newN;
   const quota = allocNew(want, R.newTotal);
-  for (const k of KINDS) payload[k] = buildQueue(k, limit, quota[k]);
+  for (const k of KINDS) payload[k] = buildQueue(k, lim(k), quota[k]);
   payload.quota = { want, given: quota, total: R.newTotal };   // 落在快照里，手机上也能看出今天新词是怎么分的
   payload.built_at = new Date().toISOString(); payload.device = String(o.device || 'local');
   const n = KINDS.reduce((a, k) => a + payload[k].length, 0), kb = (JSON.stringify(payload).length / 1024).toFixed(0);
@@ -675,7 +690,7 @@ async function cmdPublish(o) {
 const CMDS = { mine: cmdMine, serve: cmdServe, speak: cmdSpeak, sync: cmdSync, publish: cmdPublish, add: cmdAdd, ex: cmdEx, backup: cmdBackup };
 function main(argv) {
   const [cmd, ...rest] = argv;
-  if (!CMDS[cmd]) { console.log(['用法: node vocab.js <mine|serve|speak|sync|publish|add|ex|backup>', '  mine                      错题 / 关系词 → 卡片', '  serve  --port 8787 --limit 40 --local --open --no-token', '  sync   --device 笔记本 --dry-run --fresh      本地 ⇄ Supabase（日志上行 / 待合并下行 / 顺带发布队列）', '  publish --limit 40 --dry-run                 只把今日队列快照推上云（手机外网练）', '  add    --file 清单.json --dry-run --update    批量加词：term/zh/exams/priority/distractors/example', '  ex     --file 例句.json --dry-run --force     只写主例句 + 译文：term/en/zh', '  backup --keep 3                              快照 词汇/ + cards/ + logs/ 到 _系统/backup/', '  speak  --in 诊断.json  --date 2026-12-05'].join('\n')); process.exit(1); }
+  if (!CMDS[cmd]) { console.log(['用法: node vocab.js <mine|serve|speak|sync|publish|add|ex|backup>', '  mine                      错题 / 关系词 → 卡片', '  serve  --port 8787 --local --open --no-token     每科上限读 LIMIT0（reading 55 / listening 15 / writing 8 / speaking 5，约 83 张）', '  sync   --device 笔记本 --dry-run --fresh      本地 ⇄ Supabase（日志上行 / 待合并下行 / 顺带发布队列）', '  publish --limit 83 --dry-run                 只把今日队列快照推上云（手机外网练）', '  add    --file 清单.json --dry-run --update    批量加词：term/zh/exams/priority/distractors/example', '  ex     --file 例句.json --dry-run --force     只写主例句 + 译文：term/en/zh', '  backup --keep 3                              快照 词汇/ + cards/ + logs/ 到 _系统/backup/', '  speak  --in 诊断.json  --date 2026-12-05'].join('\n')); process.exit(1); }
   const o = args(rest);
   if (o.vault) V = path.resolve(String(o.vault));
   const cf = safe(() => JSON.parse(read(d('_系统/config.json'))), {});
