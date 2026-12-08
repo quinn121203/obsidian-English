@@ -170,7 +170,10 @@ for (const r of rows) {
   const rank = o.segs.map((s) => {
     const a = bestOf(s, [r.zh]), b = bestOf(s, [r.senseZh]);
     const cov = a.cov + 0.5 * b.cov, hitN = Math.max(a.hitN, b.hitN);
-    const strong = (a.n <= 2 && a.cov >= 0.99) || (hitN >= 2 && cov >= 0.3);
+    // 命中 1 个字也算：`alter` 改变 vs 译文「更改」、`vary` 改变 vs「变化」、`wisdom` 才智 vs「明智」
+    // 都是单字正确。老规则要求 ≥2 字，是为了防 fuel「加油」靠一个「加」蹭到「加剧」，
+    // 但那种情况会让两个义项同分、被下面的平局闸拦掉 —— 用手调阈值换「宁漏不错」不值。
+    const strong = (a.n <= 2 && a.cov >= 0.99) || (hitN >= 1 && cov >= 0.3);
     return { s, cov, strong };
   }).sort((x, y) => y.cov - x.cov);
   const top = rank[0] || { s: '', cov: 0 }, ans = top.s || '';

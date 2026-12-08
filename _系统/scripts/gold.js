@@ -19,11 +19,13 @@ const read = (p) => fs.readFileSync(p, 'utf8'), has = (p) => fs.existsSync(p);
 const bigrams = (s) => { const t = String(s || '').replace(/[^\u4e00-\u9fa5]/g, ''), o = new Set(); for (let i = 0; i + 1 < t.length; i++) o.add(t.slice(i, i + 2)); return o; };
 const near = (a, b) => { const A = bigrams(a), B = bigrams(b); if (!A.size || !B.size) return a === b; let n = 0; for (const g of A) if (B.has(g)) n++; return n > 0; };
 
-const goldFile = d('_系统/gold.json'), cardFile = d('_系统/tmp/quiz-cards.json');
+const goldFile = d('_系统/gold.json'), cardFile = d('_系统/tmp/quiz-cards.json'), bankFile = d('_系统/app/cards/quiz.json');
 if (!has(goldFile)) { console.error('缺 _系统/gold.json'); process.exit(1); }
 if (!has(cardFile)) { console.error('缺 _系统/tmp/quiz-cards.json，先跑 quiz.js --pick'); process.exit(1); }
 const gold = JSON.parse(read(goldFile)).items, cards = JSON.parse(read(cardFile));
-const byTerm = new Map(cards.map((c) => [c.term, c]));
+// 本批（tmp）+ 已入库（cards/quiz.json）合并：金标是历史样本，只对一批打分必然「全部无卡」
+const bank = has(bankFile) ? (JSON.parse(read(bankFile)).cards || []) : [];
+const byTerm = new Map([...bank, ...cards].map((c) => [c.term, c]));
 
 const row = (g) => {
   const c = byTerm.get(g.term), got = c ? c.zh : '';
