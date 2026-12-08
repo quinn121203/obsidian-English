@@ -96,17 +96,18 @@ function dis(ans, kind, n = 3) {
 const pickFile = path.resolve(arg('pick', path.join(TMP, 'sents-pick.json')));
 if (!has(pickFile)) { console.error(`找不到 ${pickFile}，先跑 scripts/sents.js`); process.exit(1); }
 const rows = JSON.parse(read(pickFile));
-const keep = [], skip = [];
-const why = (k) => { skip.push(k); return true; };
+const keep = [], skip = [], raw = [];
+/** 跳过时连同「这句到底该选哪个义项」一起留档，金标集和调参都要看被丢掉的那批 */
+const why = (r, reason) => { skip.push(`${r.term}：${reason}`); raw.push({ term: r.term, reason: reason.replace(/（.*$/, ''), en: r.en || '', zh: r.zh || '', core: (md.get(one(r.term)) || {}).segs || [], senseZh: r.senseZh || '' }); return true; };
 
 for (const r of rows) {
   const term = one(r.term), o = md.get(term), en = one(r.en);
-  if (!o) { why(`${term}：没有词卡 / 核心义`); continue; }
-  if (!en) { why(`${term}：没有例句`); continue; }
-  if (taken.has(term.toLowerCase())) { why(`${term}：已有题目`); continue; }
-  if (meaning.has(term)) { why(`${term}：义项表 / 熟词生义已覆盖`); continue; }
+  if (!o) { why(r, '没有词卡 / 核心义'); continue; }
+  if (!en) { why(r, '没有例句'); continue; }
+  if (taken.has(term.toLowerCase())) { why(r, '已有题目'); continue; }
+  if (meaning.has(term)) { why(r, '义项表 / 熟词生义已覆盖'); continue; }
   const mp = one(r.mp), pc = one(r.pc);
-  if (mp && pc && pc !== 'other' && pc !== mp) { why(`${term}：句子词性 ${pc} ≠ 卡片首义 ${mp}`); continue; }
+  if (mp && pc && pc !== 'other' && pc !== mp) { why(r, `句子词性 ${pc} ≠ 卡片首义 ${mp}`); continue; }
   /* 答案是哪一段：先看柯林斯给的 senseZh（这句所属义项的中文），再用整句译文复核。
      短义项（磁的）没有 2-gram 可对，所以补一条「开头的字出现在译文里」的加分，
      否则 磁的 会输给「有吸引力的」（后者靠「力的」蹭到 1 分）——这句讲的是磁力，不是吸引力。 */
@@ -118,12 +119,12 @@ for (const r of rows) {
     return [hit, s];
   }).sort((a, b) => b[0] - a[0]);
   const [hit, ans] = rank[0] || [0, ''];
-  if (!ans) { why(`${term}：核心义为空`); continue; }
-  if (!hit) { why(`${term}：anchored=0（义项对不上：${o.segs.join('/')}）`); continue; }
-  if (rank[1] && rank[1][0] === hit) { why(`${term}：两个义项都能对上（${ans} / ${rank[1][1]}）`); continue; }   // 判不出来就别出
-  if (ans.length < 2 || ans.length > 14) { why(`${term}：答案太长/太短（${ans}）`); continue; }
+  if (!ans) { why(r, '核心义为空'); continue; }
+  if (!hit) { why(r, `anchored=0（义项对不上：${o.segs.join('/')}）`); continue; }
+  if (rank[1] && rank[1][0] === hit) { why(r, `两个义项都能对上（${ans} / ${rank[1][1]}）`); continue; }   // 判不出来就别出
+  if (ans.length < 2 || ans.length > 14) { why(r, `答案太长/太短（${ans}）`); continue; }
   const ds = dis(ans, o.kind);
-  if (ds.length < 3) { why(`${term}：干扰项凑不满`); continue; }
+  if (ds.length < 3) { why(r, '干扰项凑不满'); continue; }
   keep.push({ id: `q-${term}`, sub: 'q', ability: 'reading', kind: 'choice', term, source: '有道例句', sample: en, question: `句中 ${term} 的意思是：`, options: [ans, ...ds], answer: 0, zh: ans, note: r.zh || '', senseId: 'core', core: o.segs.join('|'), anchor: hit, senseZh: one(r.senseZh) });
 }
 
@@ -133,6 +134,7 @@ for (const [k, n] of Object.entries(cnt).sort((a, b) => b[1] - a[1])) console.lo
 if (skip.length) console.log(`跳过明细：\n  ${skip.slice(0, 12).join('\n  ')}${skip.length > 12 ? `\n  …还有 ${skip.length - 12} 条` : ''}`);
 
 put(path.join(TMP, 'quiz-cards.json'), JSON.stringify(keep, null, 1) + '\n');
+if (has_('all')) put(path.join(TMP, 'quiz-all.json'), JSON.stringify({ keep, skip: raw }, null, 1) + '\n');   // 金标集：连被丢掉的候选一起留档
 
 if (has_('emit')) {
   const file = path.join(CARD, 'quiz.json'), old = cardsOf('quiz');

@@ -1,0 +1,815 @@
+{
+ "at": "2026-12-08",
+ "n": 101,
+ "note": "AI 预标，人工抽查后改 gold 字段",
+ "items": [
+  {
+   "term": "detect",
+   "gold": "ok",
+   "en": "Arnold could detect a certain sadness in the old man's face.",
+   "zh_expect": "察觉，发觉",
+   "zh_current": "察觉，发觉",
+   "note": ""
+  },
+  {
+   "term": "consultancy",
+   "gold": "ok",
+   "en": "A survey of 57 hospitals by Newchurch, a consultancy, reveals striking improvements.",
+   "zh_expect": "咨询公司",
+   "zh_current": "咨询公司",
+   "note": ""
+  },
+  {
+   "term": "helpless",
+   "gold": "imprecise",
+   "en": "Parents often feel helpless, knowing that all the hugs in the world won't stop the tears.",
+   "zh_expect": "无助的",
+   "zh_current": "无能的",
+   "note": "译文「无能为力」，选了「无能的」——意思偏了"
+  },
+  {
+   "term": "fibre",
+   "gold": "ok",
+   "en": "If you look at the paper under a microscope you will see the fibres.",
+   "zh_expect": "纤维，纤维质",
+   "zh_current": "纤维，纤维质",
+   "note": ""
+  },
+  {
+   "term": "storage",
+   "gold": "ok",
+   "en": "Some of the space will at first be used for storage.",
+   "zh_expect": "贮藏",
+   "zh_current": "贮藏",
+   "note": ""
+  },
+  {
+   "term": "clause",
+   "gold": "ok",
+   "en": "He has a clause in his contract which entitles him to a percentage of the profits.",
+   "zh_expect": "条款",
+   "zh_current": "条款",
+   "note": ""
+  },
+  {
+   "term": "patience",
+   "gold": "ok",
+   "en": "He doesn't have the patience to wait.",
+   "zh_expect": "忍耐，耐心",
+   "zh_current": "忍耐，耐心",
+   "note": ""
+  },
+  {
+   "term": "noticeable",
+   "gold": "ok",
+   "en": "It is noticeable that women do not have the rivalry that men have.",
+   "zh_expect": "显而易见的",
+   "zh_current": "显而易见的",
+   "note": ""
+  },
+  {
+   "term": "pint",
+   "gold": "ok",
+   "en": "Do you want to go for a pint later?",
+   "zh_expect": "品脱",
+   "zh_current": "品脱",
+   "note": ""
+  },
+  {
+   "term": "butterfly",
+   "gold": "ok",
+   "en": "It is a very pretty butterfly, with a 2 inch wing span.",
+   "zh_expect": "蝴蝶",
+   "zh_current": "蝴蝶",
+   "note": ""
+  },
+  {
+   "term": "fantastic",
+   "gold": "ok",
+   "en": "I have a fantastic social life.",
+   "zh_expect": "极好的，极出色的，了不起的",
+   "zh_current": "极好的，极出色的，了不起的",
+   "note": ""
+  },
+  {
+   "term": "advisable",
+   "gold": "ok",
+   "en": "Because of the popularity of the region, it is advisable to book hotels or camp sites in advance.",
+   "zh_expect": "明智的，可取的",
+   "zh_current": "明智的，可取的",
+   "note": ""
+  },
+  {
+   "term": "indispensable",
+   "gold": "ok",
+   "en": "She was becoming indispensable to him.",
+   "zh_expect": "必不可少的，必需的",
+   "zh_current": "必不可少的，必需的",
+   "note": ""
+  },
+  {
+   "term": "employer",
+   "gold": "ok",
+   "en": "He had been sent to Rome by his employer.",
+   "zh_expect": "雇佣者，雇主",
+   "zh_current": "雇佣者，雇主",
+   "note": ""
+  },
+  {
+   "term": "framework",
+   "gold": "ok",
+   "en": "Learn not just the business theories of today but the business framework of tomorrow from the most acclaimed faculty in the world.",
+   "zh_expect": "框架，结构",
+   "zh_current": "框架，结构",
+   "note": ""
+  },
+  {
+   "term": "educate",
+   "gold": "ok",
+   "en": "Our priority is to educate people about the dangers of drugs.",
+   "zh_expect": "教育，培养，训练",
+   "zh_current": "教育，培养，训练",
+   "note": ""
+  },
+  {
+   "term": "entertainment",
+   "gold": "ok",
+   "en": "Oxford has a lot to offer visitors in the way of entertainment.",
+   "zh_expect": "娱乐，文娱节目，表演会",
+   "zh_current": "娱乐，文娱节目，表演会",
+   "note": ""
+  },
+  {
+   "term": "cancel",
+   "gold": "ok",
+   "en": "Is it too late to cancel my order?",
+   "zh_expect": "取消，撤销",
+   "zh_current": "取消，撤销",
+   "note": ""
+  },
+  {
+   "term": "emperor",
+   "gold": "ok",
+   "en": "Only the emperor can wear it.",
+   "zh_expect": "皇帝",
+   "zh_current": "皇帝",
+   "note": ""
+  },
+  {
+   "term": "mosquito",
+   "gold": "ok",
+   "en": "A single mosquito can infect a large number of people.",
+   "zh_expect": "蚊子",
+   "zh_current": "蚊子",
+   "note": ""
+  },
+  {
+   "term": "instruct",
+   "gold": "ok",
+   "en": "A doctor will often instruct patients to exercise.",
+   "zh_expect": "指示，命令",
+   "zh_current": "指示，命令",
+   "note": ""
+  },
+  {
+   "term": "kingdom",
+   "gold": "ok",
+   "en": "The kingdom of happiness is in your thought and feeling.",
+   "zh_expect": "王国",
+   "zh_current": "王国",
+   "note": ""
+  },
+  {
+   "term": "civilian",
+   "gold": "ok",
+   "en": "The safety of civilians caught up in the fighting must be guaranteed.",
+   "zh_expect": "平民，百姓",
+   "zh_current": "平民，百姓",
+   "note": ""
+  },
+  {
+   "term": "transmission",
+   "gold": "wrong",
+   "en": "Heterosexual contact is responsible for the bulk of HIV transmission.",
+   "zh_expect": "传播，发射",
+   "zh_current": "传送，传递",
+   "note": "译文是「病毒传播」，卡片里 传播，发射 才是这句的义项"
+  },
+  {
+   "term": "nylon",
+   "gold": "ok",
+   "en": "She wore a long skirt with pink pumps and black nylons.",
+   "zh_expect": "尼龙",
+   "zh_current": "尼龙",
+   "note": ""
+  },
+  {
+   "term": "license",
+   "gold": "ok",
+   "en": "Your license is no longer valid.",
+   "zh_expect": "许可，执照",
+   "zh_current": "许可，执照",
+   "note": ""
+  },
+  {
+   "term": "preferable",
+   "gold": "ok",
+   "en": "Prevention of a problem is always preferable to trying to cure it.",
+   "zh_expect": "更可取的，更好的，更合意的",
+   "zh_current": "更可取的，更好的，更合意的",
+   "note": ""
+  },
+  {
+   "term": "hen",
+   "gold": "ok",
+   "en": "The hen may not be able to feed its young.",
+   "zh_expect": "母鸡，雌禽",
+   "zh_current": "母鸡，雌禽",
+   "note": ""
+  },
+  {
+   "term": "punctual",
+   "gold": "ok",
+   "en": "He's always very punctual. I'll see if he's here yet.",
+   "zh_expect": "严守时刻的，准时的",
+   "zh_current": "严守时刻的，准时的",
+   "note": ""
+  },
+  {
+   "term": "lavatory",
+   "gold": "ok",
+   "en": "There's an alcove with a small sink and mirror, and a door to the tiny, but private lavatory.",
+   "zh_expect": "盥洗室，厕所",
+   "zh_current": "盥洗室，厕所",
+   "note": ""
+  },
+  {
+   "term": "adoptive",
+   "gold": "ok",
+   "en": "He was brought up by adoptive parents in Kentucky.",
+   "zh_expect": "收养关系的",
+   "zh_current": "收养关系的",
+   "note": ""
+  },
+  {
+   "term": "sunshine",
+   "gold": "ok",
+   "en": "She was sitting outside a cafe in bright sunshine.",
+   "zh_expect": "日光，阳光",
+   "zh_current": "日光，阳光",
+   "note": ""
+  },
+  {
+   "term": "scissors",
+   "gold": "ok",
+   "en": "He told me to get some scissors.",
+   "zh_expect": "剪刀",
+   "zh_current": "剪刀",
+   "note": ""
+  },
+  {
+   "term": "architect",
+   "gold": "ok",
+   "en": "James Madison was the principal architect of the constitution.",
+   "zh_expect": "建筑师，设计师",
+   "zh_current": "建筑师，设计师",
+   "note": ""
+  },
+  {
+   "term": "coach",
+   "gold": "imprecise",
+   "en": "What you need is a drama coach.",
+   "zh_expect": "教练，指导",
+   "zh_current": "训练，指导，辅导",
+   "note": "句中是 drama coach（戏剧指导），选了动词义"
+  },
+  {
+   "term": "assignment",
+   "gold": "ok",
+   "en": "The assessment for the course involves written assignments and practical tests.",
+   "zh_expect": "任务，指定的作业",
+   "zh_current": "任务，指定的作业",
+   "note": ""
+  },
+  {
+   "term": "ceremony",
+   "gold": "ok",
+   "en": "The republic was proclaimed with great ceremony.",
+   "zh_expect": "典礼，仪式，礼节",
+   "zh_current": "典礼，仪式，礼节",
+   "note": ""
+  },
+  {
+   "term": "astonish",
+   "gold": "ok",
+   "en": "A matter of repeated occurrence like this will not astonish people.",
+   "zh_expect": "使惊讶，使吃惊",
+   "zh_current": "使惊讶，使吃惊",
+   "note": ""
+  },
+  {
+   "term": "rifle",
+   "gold": "ok",
+   "en": "They shot him at point blank range with an automatic rifle.",
+   "zh_expect": "来复枪，步枪",
+   "zh_current": "来复枪，步枪",
+   "note": ""
+  },
+  {
+   "term": "inquiry",
+   "gold": "ok",
+   "en": "The investigation has suddenly switched to a new line of inquiry.",
+   "zh_expect": "调查",
+   "zh_current": "调查",
+   "note": ""
+  },
+  {
+   "term": "deserve",
+   "gold": "ok",
+   "en": "Government officials clearly deserve some of the blame as well.",
+   "zh_expect": "应受，值得",
+   "zh_current": "应受，值得",
+   "note": ""
+  },
+  {
+   "term": "brick",
+   "gold": "ok",
+   "en": "A brick crashed through the window.",
+   "zh_expect": "砖，砖块，砖状物",
+   "zh_current": "砖，砖块，砖状物",
+   "note": ""
+  },
+  {
+   "term": "excursion",
+   "gold": "ok",
+   "en": "In Bermuda, Sam's father took him on an excursion to a coral barrier.",
+   "zh_expect": "远足，短途旅行",
+   "zh_current": "远足，短途旅行",
+   "note": ""
+  },
+  {
+   "term": "loyal",
+   "gold": "ok",
+   "en": "They had remained loyal to the president.",
+   "zh_expect": "忠诚的，忠心的",
+   "zh_current": "忠诚的，忠心的",
+   "note": ""
+  },
+  {
+   "term": "commander",
+   "gold": "ok",
+   "en": "The commander and some of the men had been released.",
+   "zh_expect": "司令官，指挥员",
+   "zh_current": "司令官，指挥员",
+   "note": ""
+  },
+  {
+   "term": "variation",
+   "gold": "ok",
+   "en": "The survey found a wide variation in the prices charged for canteen food.",
+   "zh_expect": "变化，变动",
+   "zh_current": "变化，变动",
+   "note": ""
+  },
+  {
+   "term": "naval",
+   "gold": "ok",
+   "en": "He was the senior serving naval officer.",
+   "zh_expect": "海军的",
+   "zh_current": "海军的",
+   "note": ""
+  },
+  {
+   "term": "accusation",
+   "gold": "dirty",
+   "en": "He denied the accusation that he had ignored the problems.",
+   "zh_expect": "【律】 指控",
+   "zh_current": "【律】 指控",
+   "note": "答案列本身带【律】标记，选项文本要先洗"
+  },
+  {
+   "term": "handwriting",
+   "gold": "ok",
+   "en": "The address was in Anna's handwriting.",
+   "zh_expect": "笔迹，手迹",
+   "zh_current": "笔迹，手迹",
+   "note": ""
+  },
+  {
+   "term": "fate",
+   "gold": "ok",
+   "en": "He seems for a moment to be again holding the fate of the country in his hands.",
+   "zh_expect": "命运，天数",
+   "zh_current": "命运，天数",
+   "note": ""
+  },
+  {
+   "term": "childhood",
+   "gold": "ok",
+   "en": "He was remembering a story heard in childhood.",
+   "zh_expect": "童年，幼年，早期",
+   "zh_current": "童年，幼年，早期",
+   "note": ""
+  },
+  {
+   "term": "barrel",
+   "gold": "ok",
+   "en": "He pushed the barrel of the gun into the other man's open mouth.",
+   "zh_expect": "枪管",
+   "zh_current": "枪管",
+   "note": ""
+  },
+  {
+   "term": "fisherman",
+   "gold": "ok",
+   "en": "With great difficulty, the fisherman manoeuvred his small craft close to the reef.",
+   "zh_expect": "渔民，渔夫",
+   "zh_current": "渔民，渔夫",
+   "note": ""
+  },
+  {
+   "term": "summarize",
+   "gold": "ok",
+   "en": "Basically, the article can be summarized in three sentences.",
+   "zh_expect": "概括，概述，总结",
+   "zh_current": "概括，概述，总结",
+   "note": ""
+  },
+  {
+   "term": "reality",
+   "gold": "ok",
+   "en": "Fiction and reality were increasingly blurred.",
+   "zh_expect": "现实，实际",
+   "zh_current": "现实，实际",
+   "note": ""
+  },
+  {
+   "term": "equip",
+   "gold": "ok",
+   "en": "They try to equip their vehicles with gadgets to deal with every possible contingency.",
+   "zh_expect": "装备，配备",
+   "zh_current": "装备，配备",
+   "note": ""
+  },
+  {
+   "term": "parcel",
+   "gold": "ok",
+   "en": "They also sent parcels of food and clothing.",
+   "zh_expect": "包裹，小包，邮包",
+   "zh_current": "包裹，小包，邮包",
+   "note": ""
+  },
+  {
+   "term": "inhabitant",
+   "gold": "ok",
+   "en": "As an inhabitant of the 21st century, I try to live a \"green\" life.",
+   "zh_expect": "居民，住户",
+   "zh_current": "居民，住户",
+   "note": ""
+  },
+  {
+   "term": "accent",
+   "gold": "ok",
+   "en": "He had developed a slight southern accent.",
+   "zh_expect": "口音，腔调",
+   "zh_current": "口音，腔调",
+   "note": ""
+  },
+  {
+   "term": "shortly",
+   "gold": "ok",
+   "en": "Shortly after moving into her apartment, she found a job.",
+   "zh_expect": "立刻，不久",
+   "zh_current": "立刻，不久",
+   "note": ""
+  },
+  {
+   "term": "inward",
+   "gold": "fn",
+   "en": "He pushed open the front door, which swung inward with a groan.",
+   "zh_expect": "向内",
+   "zh_current": "",
+   "note": "因=句子词性 adv ≠ 卡片首义 adj"
+  },
+  {
+   "term": "roller",
+   "gold": "tn",
+   "en": "If that weren't the case do you think there would be any roller coasters, bungee jumpers or poisonous blowfish eaters?",
+   "zh_expect": "",
+   "zh_current": "",
+   "note": "因=anchored=0"
+  },
+  {
+   "term": "ministry",
+   "gold": "fn",
+   "en": "The foreign ministry in March inaugurated blue robot-cat Doraemon as Japan's \"anime ambassador.\"",
+   "zh_expect": "部",
+   "zh_current": "",
+   "note": "因=答案太长/太短"
+  },
+  {
+   "term": "circular",
+   "gold": "tn",
+   "en": "Both sides of the river can be explored on this circular walk.",
+   "zh_expect": "",
+   "zh_current": "",
+   "note": "因=anchored=0"
+  },
+  {
+   "term": "flesh",
+   "gold": "tn",
+   "en": "Cut the flesh from the olives and discard the stones.",
+   "zh_expect": "",
+   "zh_current": "",
+   "note": "因=anchored=0"
+  },
+  {
+   "term": "lung",
+   "gold": "fn",
+   "en": "He was diagnosed with inoperable lung cancer.",
+   "zh_expect": "肺",
+   "zh_current": "",
+   "note": "因=答案太长/太短"
+  },
+  {
+   "term": "amongst",
+   "gold": "fn",
+   "en": "These are often very well received amongst mainstream music fans.",
+   "zh_expect": "在…之中",
+   "zh_current": "",
+   "note": "因=anchored=0"
+  },
+  {
+   "term": "region",
+   "gold": "fn",
+   "en": "The region attracts tourists in their multitudes.",
+   "zh_expect": "区，地带，区域",
+   "zh_current": "",
+   "note": "因=anchored=0"
+  },
+  {
+   "term": "massive",
+   "gold": "tn",
+   "en": "There was evidence of massive fraud.",
+   "zh_expect": "",
+   "zh_current": "",
+   "note": "因=两个义项都能对上"
+  },
+  {
+   "term": "resemble",
+   "gold": "fn",
+   "en": "Some of the commercially produced venison resembles beef in flavour.",
+   "zh_expect": "像，类似于",
+   "zh_current": "",
+   "note": "因=anchored=0"
+  },
+  {
+   "term": "fuel",
+   "gold": "tn",
+   "en": "The result will inevitably fuel speculation about the prime minister's future.",
+   "zh_expect": "",
+   "zh_current": "",
+   "note": "因=anchored=0"
+  },
+  {
+   "term": "center",
+   "gold": "fn",
+   "en": "I wanted to be the center of attention.",
+   "zh_expect": "中心",
+   "zh_current": "",
+   "note": "因=anchored=0"
+  },
+  {
+   "term": "vinegar",
+   "gold": "fn",
+   "en": "If the sauce seems too sweet, add a dash of red wine vinegar.",
+   "zh_expect": "醋",
+   "zh_current": "",
+   "note": "因=答案太长/太短"
+  },
+  {
+   "term": "limb",
+   "gold": "fn",
+   "en": "She would be able to stretch out her cramped limbs and rest for a few hours.",
+   "zh_expect": "肢，臂，腿",
+   "zh_current": "",
+   "note": "因=anchored=0"
+  },
+  {
+   "term": "ruin",
+   "gold": "fn",
+   "en": "My shoes cost over 6,000 yuan; they have sheepskin soles and can't get wet—once they do, they're ruined.",
+   "zh_expect": "毁坏",
+   "zh_current": "",
+   "note": "因=anchored=0"
+  },
+  {
+   "term": "forbid",
+   "gold": "fn",
+   "en": "His own pride forbids him to ask Arthur's help.",
+   "zh_expect": "阻止",
+   "zh_current": "",
+   "note": "因=anchored=0"
+  },
+  {
+   "term": "improvement",
+   "gold": "tn",
+   "en": "The new governor is an improvement on his predecessor.",
+   "zh_expect": "",
+   "zh_current": "",
+   "note": "因=两个义项都能对上"
+  },
+  {
+   "term": "tunnel",
+   "gold": "fn",
+   "en": "The Grade II-listed tunnel, which opened in 1951, is used for about 20, 000 journeys each month.",
+   "zh_expect": "隧道，坑道，地道",
+   "zh_current": "",
+   "note": "因=anchored=0"
+  },
+  {
+   "term": "immense",
+   "gold": "fn",
+   "en": "The town takes immense pride in recent achievements.",
+   "zh_expect": "巨大的",
+   "zh_current": "",
+   "note": "因=anchored=0"
+  },
+  {
+   "term": "sigh",
+   "gold": "fn",
+   "en": "She kicked off her shoes with a sigh.",
+   "zh_expect": "叹息",
+   "zh_current": "",
+   "note": "因=句子词性 n ≠ 卡片首义 v"
+  },
+  {
+   "term": "popularize",
+   "gold": "fn",
+   "en": "It helped to popularize her restaurant.",
+   "zh_expect": "普及",
+   "zh_current": "",
+   "note": "因=anchored=0"
+  },
+  {
+   "term": "instance",
+   "gold": "fn",
+   "en": "For instance, they know their strengths when pursuing a goal.",
+   "zh_expect": "例子，实例，事例",
+   "zh_current": "",
+   "note": "因=anchored=0"
+  },
+  {
+   "term": "avenue",
+   "gold": "tn",
+   "en": "We will explore every avenue until we find an answer.",
+   "zh_expect": "",
+   "zh_current": "",
+   "note": "因=anchored=0"
+  },
+  {
+   "term": "offense",
+   "gold": "fn",
+   "en": "Find out why he committed the offense.",
+   "zh_expect": "犯规，违法行为",
+   "zh_current": "",
+   "note": "因=anchored=0"
+  },
+  {
+   "term": "personality",
+   "gold": "tn",
+   "en": "They found that appearance tells a lot about your personality the traits or qualities that make you the person that you are.",
+   "zh_expect": "",
+   "zh_current": "",
+   "note": "因=anchored=0"
+  },
+  {
+   "term": "exceedingly",
+   "gold": "tn",
+   "en": "Zoo managers say they did this to permit an investigation, but that is exceedingly hard to believe.",
+   "zh_expect": "",
+   "zh_current": "",
+   "note": "因=anchored=0"
+  },
+  {
+   "term": "machinery",
+   "gold": "tn",
+   "en": "The machinery of democracy could be created quickly.",
+   "zh_expect": "",
+   "zh_current": "",
+   "note": "因=anchored=0"
+  },
+  {
+   "term": "forehead",
+   "gold": "tn",
+   "en": "The next day Jewaun woke up with yellow eyes and with strange spots on his forehead.",
+   "zh_expect": "",
+   "zh_current": "",
+   "note": "因=anchored=0"
+  },
+  {
+   "term": "disposal",
+   "gold": "fn",
+   "en": "Do you have this information at your disposal?",
+   "zh_expect": "处理",
+   "zh_current": "",
+   "note": "因=anchored=0"
+  },
+  {
+   "term": "meantime",
+   "gold": "tn",
+   "en": "Some of her stuff is stored for the meantime with her children.",
+   "zh_expect": "",
+   "zh_current": "",
+   "note": "因=anchored=0"
+  },
+  {
+   "term": "up-to-date",
+   "gold": "tn",
+   "en": "I need the up-to-date sales figures but I can never pin him down at the office.",
+   "zh_expect": "",
+   "zh_current": "",
+   "note": "因=anchored=0"
+  },
+  {
+   "term": "democracy",
+   "gold": "tn",
+   "en": "The spread of democracy in Eastern Europe appears to have had negative as well as positive consequences.",
+   "zh_expect": "",
+   "zh_current": "",
+   "note": "因=两个义项都能对上"
+  },
+  {
+   "term": "fertilizer",
+   "gold": "fn",
+   "en": "A top dressing of fertilizer should be added to improve growth as mint impoverishes the soil quickly.",
+   "zh_expect": "肥料",
+   "zh_current": "",
+   "note": "因=anchored=0"
+  },
+  {
+   "term": "lick",
+   "gold": "fn",
+   "en": "She folded up her letter, licking the envelope flap with relish.",
+   "zh_expect": "舔，舔吃",
+   "zh_current": "",
+   "note": "因=答案太长/太短"
+  },
+  {
+   "term": "fertile",
+   "gold": "tn",
+   "en": "The operation cannot be reversed to make her fertile again.",
+   "zh_expect": "",
+   "zh_current": "",
+   "note": "因=anchored=0"
+  },
+  {
+   "term": "gardener",
+   "gold": "fn",
+   "en": "She herself was not a keen gardener.",
+   "zh_expect": "园丁，花匠",
+   "zh_current": "",
+   "note": "因=anchored=0"
+  },
+  {
+   "term": "accountancy",
+   "gold": "tn",
+   "en": "I've got a second interview with that big foreign accountancy firm in the city centre.",
+   "zh_expect": "",
+   "zh_current": "",
+   "note": "因=两个义项都能对上"
+  },
+  {
+   "term": "gasoline",
+   "gold": "tn",
+   "en": "The recent decline in gasoline consumption is my first example that there is hope.",
+   "zh_expect": "",
+   "zh_current": "",
+   "note": "因=anchored=0"
+  },
+  {
+   "term": "hell",
+   "gold": "tn",
+   "en": "What the hell, I thought, at least it will give the lazy old man some exercise.",
+   "zh_expect": "",
+   "zh_current": "",
+   "note": "因=anchored=0"
+  },
+  {
+   "term": "spur",
+   "gold": "tn",
+   "en": "This report could spur some buying in corn futures when the market opens today.",
+   "zh_expect": "",
+   "zh_current": "",
+   "note": "因=两个义项都能对上"
+  },
+  {
+   "term": "respondent",
+   "gold": "fn",
+   "en": "Sixty percent of the respondents said they disapproved of the president's performance.",
+   "zh_expect": "回答者",
+   "zh_current": "",
+   "note": "因=句子词性 n ≠ 卡片首义 adj"
+  }
+ ]
+}
