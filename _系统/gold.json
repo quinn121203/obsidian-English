@@ -725,19 +725,19 @@
   },
   {
    "term": "up-to-date",
-   "gold": "tn",
+   "gold": "fn",
    "en": "I need the up-to-date sales figures but I can never pin him down at the office.",
-   "zh_expect": "",
+   "zh_expect": "直到最近的，现代的",
    "zh_current": "",
-   "note": "因=anchored=0"
+   "note": "原先误标 tn：答案其实对，只是旧算法判成平局"
   },
   {
    "term": "democracy",
-   "gold": "tn",
+   "gold": "fn",
    "en": "The spread of democracy in Eastern Europe appears to have had negative as well as positive consequences.",
-   "zh_expect": "",
+   "zh_expect": "民主，民主制",
    "zh_current": "",
-   "note": "因=两个义项都能对上"
+   "note": "原先误标 tn：答案其实对，只是旧算法判成平局"
   },
   {
    "term": "fertilizer",
@@ -797,11 +797,11 @@
   },
   {
    "term": "spur",
-   "gold": "tn",
+   "gold": "fn",
    "en": "This report could spur some buying in corn futures when the market opens today.",
-   "zh_expect": "",
+   "zh_expect": "刺激，鞭策，激励",
    "zh_current": "",
-   "note": "因=两个义项都能对上"
+   "note": "原先误标 tn：答案其实对，只是旧算法判成平局"
   },
   {
    "term": "respondent",

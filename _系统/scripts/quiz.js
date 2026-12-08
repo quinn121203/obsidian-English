@@ -50,6 +50,24 @@ const pool = new Map();
 const cleanZh = (z) => !!z && z.length >= 2 && z.length <= 14 && !/[【】\[\]a-zA-Z]/.test(z) && /[\u4e00-\u9fa5]{2}/.test(z);
 for (const [t, o] of md) { const z = o.segs[0]; if (!cleanZh(z)) continue; if (!pool.has(o.kind)) pool.set(o.kind, new Set()); pool.get(o.kind).add(z); }
 
+/* ---------- 字符 IDF ----------
+ * 常用字（的/性/化/物/用）在每条释义里都有，命中它不代表义项对上；
+ * 生僻字（磁/氧/碱）基本只在特定义项出现，命中一次就是硬证据。
+ * 权重取 log(总卡数 / 含该字的卡数)，和 TF-IDF 的 idf 同形。 */
+const DF = new Map(); let DN = 0;
+const bump = (t) => { DN++; for (const c of new Set(String(t || '').replace(/[^\u4e00-\u9fa5]/g, ''))) DF.set(c, (DF.get(c) || 0) + 1); };
+for (const [, o] of md) bump(o.segs.join(''));
+for (const c of cardsOf('senses')) bump(c.zh);
+const idf = (c) => Math.log(DN / (1 + (DF.get(c) || 0)));
+const CONTENT = (s) => [...new Set(String(s || '').replace(/[^\u4e00-\u9fa5]/g, '').split(''))].filter((c) => !'的地得了着过和与之其'.includes(c));
+/** 这段释义有多少「分量」落在文本里：cov = 加权覆盖率（0-1），hitN = 命中的不同字数 */
+function cover(seg, texts) {
+  const cs = CONTENT(seg); if (!cs.length) return { cov: 0, hitN: 0 };
+  let all = 0, hit = 0, hitN = 0;
+  for (const c of cs) { const w = idf(c); all += w; if (texts.some((t) => t && String(t).includes(c))) { hit += w; hitN++; } }
+  return { cov: all ? hit / all : 0, hitN };
+}
+
 /** --pool N：按「进队名次」取词，不按字母 / 不按 priority 比例。
  *  buildQueue 里新词的排序是「custom 优先，其余按 h32(term)」；空卡都还没有题目，
  *  补上题以后一律落在非 custom 组，谁先被排到完全由 h32 决定 —— 所以这里用同一个 h32 排序取前 N，
@@ -108,24 +126,27 @@ for (const r of rows) {
   if (meaning.has(term)) { why(r, '义项表 / 熟词生义已覆盖'); continue; }
   const mp = one(r.mp), pc = one(r.pc);
   if (mp && pc && pc !== 'other' && pc !== mp) { why(r, `句子词性 ${pc} ≠ 卡片首义 ${mp}`); continue; }
-  /* 答案是哪一段：先看柯林斯给的 senseZh（这句所属义项的中文），再用整句译文复核。
-     短义项（磁的）没有 2-gram 可对，所以补一条「开头的字出现在译文里」的加分，
-     否则 磁的 会输给「有吸引力的」（后者靠「力的」蹭到 1 分）——这句讲的是磁力，不是吸引力。 */
+  /* 答案是哪一段：字符 IDF 加权覆盖率 —— 译文当主证据，柯林斯 senseZh 当辅证（措辞常不同，权重 0.5）。
+     命中要求**至少两个字**：单字太容易蹭，fuel 的「加油」靠一个「加」就对上「加剧」、surgery 的
+     「手术室」靠「手术」对上「心脏手术」，两句的真义都不是它。义项本身只有一两个字时（肺 / 醋 / 部）全中即算。 */
+  // 义项段内部常是几个近义词（`极好的，极出色的，了不起的`），任一个对上就算这个义项 —— 按「词组」取最高，
+  // 否则长义项的分母被同义词撑大，`fantastic` 这种只会全军覆没
+  const bestOf = (seg, texts) => seg.split(/[，,、]/).map((g) => g.trim()).filter(Boolean)
+    .map((g) => Object.assign(cover(g, texts), { n: CONTENT(g).length })).sort((a, b) => b.cov - a.cov)[0] || { cov: 0, hitN: 0, n: 0 };
   const rank = o.segs.map((s) => {
-    const head = s.replace(/[的地得，,、]/g, '');
-    // 只认「整段字面命中」和「2-gram 命中」两种证据：单字命中太松（fuel 的「加油」靠一个「加」
-    // 就对上「加剧」，surgery 的「手术室」靠「手术」对上「心脏手术」，两句的真义都不是它）。
-    const hit = overlap(s, r.senseZh) * 3 + overlap(s, r.zh) + (head.length >= 2 && String(r.zh || '').includes(head) ? 2 : head && String(r.zh || '').includes(head) ? 1 : 0);
-    return [hit, s];
-  }).sort((a, b) => b[0] - a[0]);
-  const [hit, ans] = rank[0] || [0, ''];
+    const a = bestOf(s, [r.zh]), b = bestOf(s, [r.senseZh]);
+    const cov = a.cov + 0.5 * b.cov, hitN = Math.max(a.hitN, b.hitN);
+    const strong = (a.n <= 2 && a.cov >= 0.99) || (hitN >= 2 && cov >= 0.3);
+    return { s, cov, strong };
+  }).sort((x, y) => y.cov - x.cov);
+  const top = rank[0] || { s: '', cov: 0 }, ans = top.s || '';
   if (!ans) { why(r, '核心义为空'); continue; }
-  if (!hit) { why(r, `anchored=0（义项对不上：${o.segs.join('/')}）`); continue; }
-  if (rank[1] && rank[1][0] === hit) { why(r, `两个义项都能对上（${ans} / ${rank[1][1]}）`); continue; }   // 判不出来就别出
-  if (ans.length < 2 || ans.length > 14) { why(r, `答案太长/太短（${ans}）`); continue; }
+  if (!top.strong) { why(r, `锚不定（${o.segs.join('/')} 对不上译文）`); continue; }
+  if (rank[1] && top.cov - rank[1].cov < 0.05) { why(r, `两个义项都像（${ans} / ${rank[1].s}）`); continue; }
+  if (ans.length > 14) { why(r, `答案太长（${ans}）`); continue; }
   const ds = dis(ans, o.kind);
   if (ds.length < 3) { why(r, '干扰项凑不满'); continue; }
-  keep.push({ id: `q-${term}`, sub: 'q', ability: 'reading', kind: 'choice', term, source: '有道例句', sample: en, question: `句中 ${term} 的意思是：`, options: [ans, ...ds], answer: 0, zh: ans, note: r.zh || '', senseId: 'core', core: o.segs.join('|'), anchor: hit, senseZh: one(r.senseZh) });
+  keep.push({ id: `q-${term}`, sub: 'q', ability: 'reading', kind: 'choice', term, source: '有道例句', sample: en, question: `句中 ${term} 的意思是：`, options: [ans, ...ds], answer: 0, zh: ans, note: r.zh || '', senseId: 'core', core: o.segs.join('|'), anchor: Number(top.cov.toFixed(2)), senseZh: one(r.senseZh) });
 }
 
 const cnt = {}; for (const s of skip) { const k = s.replace(/^[^：]+：/, '').replace(/（.*$/, ''); cnt[k] = (cnt[k] || 0) + 1; }
