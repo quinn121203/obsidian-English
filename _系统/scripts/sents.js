@@ -246,7 +246,7 @@ function score(c, term, core, mp) {
   s -= Math.min(3, pn) * 6;
   if (pn > 3) s -= 10;
   if (FRAG_HEAD.test(en)) s -= 8;
-  return { ...c, diff: d, words: n, pn, sm, score: s };
+  return { ...c, diff: d, words: n, pn, sm, pc, score: s };
 }
 
 /** 卡片核心义的首段（`/` 之前）= 主义项，用来跟例句义项比对 */
@@ -312,7 +312,7 @@ if (require.main === module) (async () => {
   for (const r of picked) dist[r.best.diff] = (dist[r.best.diff] || 0) + 1;
 
   fs.mkdirSync(TMP, { recursive: true });
-  fs.writeFileSync(path.join(TMP, 'sents-pick.json'), JSON.stringify(picked.map((r) => ({ term: r.term, en: r.best.en, zh: r.best.zh })), null, 1) + '\n');
+  fs.writeFileSync(path.join(TMP, 'sents-pick.json'), JSON.stringify(picked.map((r) => ({ term: r.term, en: r.best.en, zh: r.best.zh, core: r.core, mp: r.mp, pc: r.best.pc || '', senseZh: r.best.senseZh || '', sm: r.best.sm || 0, src: r.best.src })), null, 1) + '\n');
 
   const md = [];
   md.push('# 例句试水报告（有道拉取）\n');

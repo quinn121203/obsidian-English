@@ -1,6 +1,6 @@
-# scripts 说明（v24）
+# scripts 说明（v25）
 
-`vocab.js` 是唯一入口，八个子命令；`corpus.js` 管真题语料，`shengyi.js` 管熟词生义识义卡，`sents.js` 从有道拉例句，`senses.js` 建义项表并出义项题。**都在 `英语/_系统/` 下执行**。`server.js` 只是给启动 bat 用的转发（3 行）。
+`vocab.js` 是唯一入口，八个子命令；`corpus.js` 管真题语料，`shengyi.js` 管熟词生义识义卡，`sents.js` 从有道拉例句，`senses.js` 建义项表并出义项题，`quiz.js` 给空卡补语境题。**都在 `英语/_系统/` 下执行**。`server.js` 只是给启动 bat 用的转发（3 行）。
 
 ```bash
 node scripts/vocab.js mine     # 笔记 → 卡片（错题 / 写作例句 / 句型）
@@ -17,6 +17,7 @@ node scripts/vocab.js backup   # 快照 词汇/ + cards/ + logs/ → _系统/bac
 
 ```bash
 node scripts/sents.js --n 60 --dry-run         # 有道拉例句 + 筛难度/义项 → _系统/tmp/（喂给 ex）
+node scripts/quiz.js --pool 210                # 空卡补题：抽可补词 → sents.js → --pick --emit → cards/quiz.json
 node scripts/senses.js --n 20 --emit           # 义项表 → 一义项一题（--all 全量）→ cards/senses.json
 node scripts/shengyi.js                        # 熟词生义 → 语境识义卡
 node scripts/corpus.js build                   # 真题 jsonl → 语料/真题/ + 真题-词卡.json
@@ -382,6 +383,44 @@ node scripts/sents.js --file 清单.json        # 指定清单
 node scripts/vocab.js ex --file _系统/tmp/sents-pick.json --dry-run
 node scripts/vocab.js ex --file _系统/tmp/sents-pick.json
 ```
+
+## quiz（空卡补题：给没题目的词卡配一道语境题）
+
+```bash
+node scripts/quiz.js --pool 210                                   # 从「没题可出」的空卡里抽 210 词 → _系统/tmp/pool.json
+node scripts/sents.js --file _系统/tmp/pool.json --n 210          # 拉例句 → _系统/tmp/sents-pick.json
+node scripts/quiz.js --pick                                       # 校验 + 出 _系统/tmp/quiz-preview.md（不写卡）
+node scripts/quiz.js --pick --emit                                # 写入 _系统/app/cards/quiz.json
+```
+
+**为什么要它**：词库 3038 张词卡里只有 624 张有题目（`reading/listening/writing/speaking/custom` 五个题库），
+`stock()` 只读题库，于是 2414 张词卡永远进不了队列 —— 新词供给只有 592 个，9 张/天只够 66 天。
+补题这一步把空卡变成能出队的题：一张题 = 一句真例句 + 「句中 X 的意思是」+ 4 个中文释义。
+
+**不算在可补池里的词**：已经有任何题目的（避免同词两题）、`senses` / `shengyi` 覆盖的（它们的释义题天天在出）。
+2026-12-08 实测：空卡 2414 − senses 覆盖 1116 − 熟词生义 61 = **可补池 1246**（core 40 / exam 1200 / scene 6）。
+
+**答案取哪一段**（这是唯一会「教错」的地方）：卡片的 `**核心义**` 是多义串（`counter: 柜台；计数器；筹码`），
+句子里用的往往不是首义。所以：
+
+1. 先用柯林斯给的 `senseZh`（这句所属义项的中文）对核心义**逐段**打分，3 分/2-gram 重合；
+2. 再用整句译文复核，2 分/整段字面命中、1 分/首字命中；
+3. **最高分与次高分相同就跳过**（判不出是哪个义项，宁可不出）；
+4. 只认「整段命中」和「2-gram 命中」，不认单字：`fuel`（加油 vs 加剧）、`surgery`（手术室 vs 心脏手术）
+   都是靠一个单字过关的错答案，改成单字只给 1 分后自动变成平局被丢掉。
+
+跳过原因会按条数汇总打印（`anchored=0` / 两个义项都能对上 / 词性不符 / 干扰项凑不满），
+明细和逐张例句在 `_系统/tmp/quiz-preview.md`。
+
+**干扰项**：同词性优先（`kindOf` 后缀判词性，语文上更近）、长度差 ≤2（长度不成线索，也不会全是四字凑数）、
+排除与答案有 2-gram 重合或互为子串的、滤掉 `【名】` 这类脏释义。四项等长只剩 5%，答案最短 45% / 最长 32% ——
+长度基本不构成提示。
+
+**已知限制**：
+
+- 有道没有例句的词出不卡（`consequently` 之类抽象词例句够，反而没问题；个别专有名词拉不到）；
+- 卡的 `**核心义**` 本身排错时（`component: 组成的 / 组成部分`）这道闸只能拦、不能纠；
+- 一张卡只出一题，同一词的第二义项不重复出（那是 `senses` 的活）。
 
 ## senses（义项表 · 一义一句一题）
 
