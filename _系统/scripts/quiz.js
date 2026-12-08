@@ -68,6 +68,10 @@ function cover(seg, texts) {
   return { cov: all ? hit / all : 0, hitN };
 }
 
+const coocFile = d('_系统/tmp/cooc.json');
+const cooc = has(coocFile) ? JSON.parse(read(coocFile)) : null;   // cooc.js build 生成的共现邻居
+if (!cooc) console.warn('  ⚠ 没有 tmp/cooc.json，干扰项退回长度匹配（node scripts/cooc.js build 生成）');
+
 /** --pool N：按「进队名次」取词，不按字母 / 不按 priority 比例。
  *  buildQueue 里新词的排序是「custom 优先，其余按 h32(term)」；空卡都还没有题目，
  *  补上题以后一律落在非 custom 组，谁先被排到完全由 h32 决定 —— 所以这里用同一个 h32 排序取前 N，
@@ -98,15 +102,31 @@ if (has_('pool')) {
   process.exit(0);
 }
 
-/** 挑 3 个干扰项：同词性优先（语义近，干扰才实）、长度差 ≤2（长度不成线索，又不至于全是四字词）、避开同义与重复 */
-function dis(ans, kind, n = 3) {
-  const ok = (z) => z !== ans && !ans.includes(z) && !z.includes(ans) && overlap(z, ans) === 0 && Math.abs(z.length - ans.length) <= 2;
-  const same = [...(pool.get(kind) || [])].filter(ok);
-  const other = [...pool.values()].flatMap((s) => [...s]).filter((z) => ok(z) && !same.includes(z));
-  // 同组内按 hash 打散：不再一律挑「长度一模一样」的，否则四项永远等长、选项全变成凑数的四字词
-  const order = [...same.map((z) => [0, z]), ...other.map((z) => [1, z])].map(([g, z]) => [g, h32(ans + z), z]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]);
-  const out = [];
-  for (const z of order) { if (out.length >= n) break; if (!out.some((x) => x === z || x.includes(z) || z.includes(x))) out.push(z); }
+/** 干扰项两层：
+ *  ① 共现邻居（cooc.js）：同句出现过的词才是同一语义场 —— surgery 的邻居是 transplant / ankle / bypass，
+ *     而不是靠长度凑出来的四字释义。同词性优先，两趟取。
+ *  ② 兜底：低频词没有邻居，退回「同词性 + 长度差 ≤2 + hash 打散」，并保证不出现同义、子串、脏释义。 */
+function dis(term, ans, kind, n = 3) {
+  const out = [], ok = (z) => z && z !== ans && !ans.includes(z) && !z.includes(ans) && !overlap(z, ans) && !out.some((x) => x === z || x.includes(z) || z.includes(x));
+  const push = (z) => { if (out.length < n && ok(z)) out.push(z); };
+  const nbr = (cooc && cooc.words[term]) || [];
+  // 单义项的邻居优先：多义词只取 segs[0] 会张冠李戴（range 当 rifle 的邻居，释义给了「变动」，
+  // 而句子里是「射击场」那种意思），宁可先拿没有歧义的邻居
+  const sorted = nbr.map(([w, p]) => [w, p, (md.get(w) || {}).segs]).filter((x) => x[2]).sort((a, b) => (a[2].length === 1 ? 0 : 1) - (b[2].length === 1 ? 0 : 1) || b[1] - a[1]);
+  for (const pass of [0, 1]) for (const [w] of sorted) {
+    const o = md.get(w);
+    if ((o.kind === kind) !== (pass === 0)) continue;          // pass 0 只取同词性，pass 1 放开
+    const z = o.segs[0]; if (!cleanZh(z)) continue;
+    push(z);
+    if (out.length >= n) break;
+  }
+  if (out.length < n) {
+    const lenOk = (z) => Math.abs(z.length - ans.length) <= 2;
+    const same = [...(pool.get(kind) || [])].filter((z) => lenOk(z) && ok(z));
+    const other = [...pool.values()].flatMap((x) => [...x]).filter((z) => lenOk(z) && ok(z) && !same.includes(z));
+    const order = [...same.map((z) => [0, z]), ...other.map((z) => [1, z])].map(([g, z]) => [g, h32(ans + z), z]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]);
+    for (const z of order) { push(z); if (out.length >= n) break; }
+  }
   return out;
 }
 
@@ -144,7 +164,7 @@ for (const r of rows) {
   if (!top.strong) { why(r, `锚不定（${o.segs.join('/')} 对不上译文）`); continue; }
   if (rank[1] && top.cov - rank[1].cov < 0.05) { why(r, `两个义项都像（${ans} / ${rank[1].s}）`); continue; }
   if (ans.length > 14) { why(r, `答案太长（${ans}）`); continue; }
-  const ds = dis(ans, o.kind);
+  const ds = dis(term, ans, o.kind);
   if (ds.length < 3) { why(r, '干扰项凑不满'); continue; }
   keep.push({ id: `q-${term}`, sub: 'q', ability: 'reading', kind: 'choice', term, source: '有道例句', sample: en, question: `句中 ${term} 的意思是：`, options: [ans, ...ds], answer: 0, zh: ans, note: r.zh || '', senseId: 'core', core: o.segs.join('|'), anchor: Number(top.cov.toFixed(2)), senseZh: one(r.senseZh) });
 }

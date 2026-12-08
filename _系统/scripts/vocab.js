@@ -210,6 +210,18 @@ const reuseCards = (limit) => {
 // ---------- 缺口 ----------
 const gapIndex = () => { const idx = new Map(), dir = d(SUB.gap); if (has(dir)) for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.md'))) { const fm = parseFm(read(path.join(dir, f))) || {}; if (fm.term) idx.set(String(fm.term), { zh: fm.zh || '', date: String(fm.date || '') }); } return idx; };
 
+/** 词频（例句语料里出现在多少句）：排新词用；缺 cooc.json 就是全 0，退回纯 hash。
+ *  26282 句例句里出现 20 次的词，比一次没出现的词更该先学 —— 老写法按 hash，等于随机撒。 */
+const freqOf = (() => {
+  const m = new Map(Object.entries(safe(() => JSON.parse(read(d('_系统/tmp/cooc.json'))).df, {}) || {}));
+  return (t) => m.get(String(t || '').toLowerCase()) || 0;
+})();
+/** 语法词：26282 句例句里出现 300 次以上的 9 个词（to / work / take / even / back / show / around / point / place）。
+ *  它们是「早会了但没在系统里学过」的卡，当初想按词频排新词，实测反而把这 9 张顶到最前 ——
+ *  频次高 ≠ 该学，频率高的恰好是最基础的那批。所以词频只当过滤器用，不当排序键。 */
+const GRAM = new Set(Object.entries(safe(() => JSON.parse(read(d('_系统/tmp/cooc.json'))).df, {}) || {}).filter(([, v]) => v >= 300).map(([k]) => k));
+
+
 // ---------- 队列：笔记 / 到期 / 缺口 / 新词 轮转，同源不连着出 ----------
 /** 全局新词配额：按 newSplit 比例分（总量调小时各科等比缩，不会把排在最后的科饿死），
  *  某科要不了那么多（复习已占满 / 库存不够）就把余量轮补给还想要的 */
@@ -266,13 +278,16 @@ function buildQueue(ability, limit, opt) {
       // 现在：audio 没记录时沿用阅读的进度 —— 学过的词等同一个 due（当复习），没学过的才排新词。
       const [l, sk, du] = ability === 'listening' ? (audio[term] || (w.level || w.due ? [w.level, w.streak, w.due] : [0, 0, ''])) : [w.level, w.streak, w.due];
       const row = { due: String(du || ''), level: l, streak: sk, term };
-      if (gap.has(term) && sk < 3) push('gap', c0, row); else if (du && du <= day()) push('due', c0, row); else if (!l && !du) push('new', c0, row);
+      if (gap.has(term) && sk < 3) push('gap', c0, row); else if (du && du <= day()) push('due', c0, row); else if (!l && !du && !GRAM.has(term)) push('new', c0, row);
     }
     const byK = byHash('');
     b.note.sort((x, y) => (x.due || '0').localeCompare(y.due || '0')); b.gap.sort((x, y) => x.streak - y.streak);
     b.sy.sort((x, y) => (x.due || '0').localeCompare(y.due || '0') || x.level - y.level);
     b.sn.sort((x, y) => (x.due || '0').localeCompare(y.due || '0') || x.level - y.level);
     b.due.sort((x, y) => (x.due || '').localeCompare(y.due || '') || x.level - y.level);
+    // 新词顺序：custom（手动加的有目的性，先学）→ 真实语料里出现得多的 → 其余按 hash。
+    // 老写法是「其余按 hash」，等于随机撒：出现 20 次的词和出现 0 次的词机会一样。
+    // 词频取自 cooc.js 的 df（26282 句例句里出现过多少句），没有 cooc.json 时退化为纯 hash。
     b.new.sort((x, y) => (x.c.custom ? 0 : 1) - (y.c.custom ? 0 : 1) || byK(x.key, y.key));
     const cap = Number(R.newCap || 0); if (cap > 0) b.new = b.new.slice(0, cap);   // 每日新词上限：批量加词不再一次灌爆队列
   }

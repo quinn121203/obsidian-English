@@ -565,3 +565,34 @@ node scripts/gold.js                  # 对 _系统/gold.json（101 条）打分
 | 出卡 | 101/150 | **111/150（74%）** |
 
 剩下的 16 个 fn 多是「译文用了近义词、字面完全不交」（`immense` 巨大 vs「无比自豪」、`amongst` 在…之中 vs「深受…喜爱」）——字面算法到此为止，再往上要靠语义向量，不值当。
+
+**Step 4 共现干扰项（`cooc.js`）**：干扰项从「长度匹配」换成「语义场匹配」。
+
+```bash
+node scripts/cooc.js build      # 26282 句例句 → tmp/cooc.json（0.9MB，约 3 秒）
+node scripts/cooc.js probe dorm # 看某个词的邻居
+```
+
+同句出现过的词才是同一语义场。`surgery` 的邻居是 `transplant / ankle / bypass / elective`，
+`court` 是 `supreme / solicitor / offence / divorce`，`magnetic` 是 `coil / electrical / electron`。
+权重用 PPMI（只留共现 ≥2 次、pmi>0 的边），压掉 the / of 这种谁旁边都站的词。
+
+- 取邻居时**单义项的邻居优先**：多义词只拿 `segs[0]` 会张冠李戴（`range` 当 `rifle` 的邻居，
+  释义给了「变动」，句子里却是「射击场」那种意思）；
+- 邻居凑不满 3 个（低频词，`dorm` 全语料只出现 4 句）就退回「同词性 + 长度差 ≤2 + hash 打散」；
+- 覆盖率：**93% 的卡有共现邻居**，97% 的词库词在语料里有邻居。
+
+**Step 5 词频：当过滤器，不当排序键**（实测否决了原计划）。
+
+原计划是「新词按语料词频降序」，跑出来前 9 个是 `to / work / take / even / back / show / around / point / place`
+—— 频率高≠该学，频率最高的恰好是最基础的那批。所以改回 hash 排序，只把 `df ≥ 300` 的 12 个语法词
+从**新词池**里剔除（复习不受影响）。真要按价值排，得给卡片标 `known`，那是数据活，不是排序活。
+
+> 顺带暴露：未学新词池 747 张里 `book(278) / human(261) / develop(243) / set(236) / home(235)` 这类基础词不少，
+> 它们照样会一天一个地占名额。这属于卡片数据本身的价值问题，README 记一笔。
+
+**Step 6 MMR 批量去重：测完不做**。
+
+先量再决定：300 张卡里「实词 Jaccard > 0.5」的近似重复卡对 = **0**，前两词重复最多的是 `he was`×4（自然英语）。
+原因是有道按词返回不同例句，每题天然不共享上下文，和「同一篇文章切多句」完全不是一回事。
+再加 30 行 MMR 是白加复杂度。
