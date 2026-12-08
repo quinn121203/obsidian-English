@@ -221,6 +221,29 @@ const freqOf = (() => {
  *  频次高 ≠ 该学，频率高的恰好是最基础的那批。所以词频只当过滤器用，不当排序键。 */
 const GRAM = new Set(Object.entries(safe(() => JSON.parse(read(d('_系统/tmp/cooc.json'))).df, {}) || {}).filter(([, v]) => v >= 300).map(([k]) => k));
 
+/** 基础词：不在「星火 1439 核心词表」里、但例句语料出现 ≥50 句的。
+ *  典型是 book(278) / human(261) / develop(243) / set(236) / home(235) —— 大一必然认识，
+ *  却因为「手动加词」进了 custom，按 custom 优先天天抢新词名额。
+ *  双信号缺一不可：只看「不在星火表」会把 senator / curriculum 这类超纲词也算进来；
+ *  只看「出现次数多」会把 to / take 这类语法词算进来（已由 GRAM 拦）。两表都没有就退化（不沉底）。 */
+const SX = new Set(safe(() => read(d('_系统/词表/星火1439.txt')).split(/\r?\n/).map((x) => x.trim().toLowerCase()).filter(Boolean), []) || []);
+const DFD = safe(() => JSON.parse(read(d('_系统/tmp/cooc.json'))).df, {}) || {};
+const dfOf = (t) => DFD[String(t || '').toLowerCase()] || 0;
+const BASE = new Set(SX.size ? Object.keys(DFD).filter((t) => dfOf(t) >= 50 && !SX.has(t)) : []);
+/** 新词优先级四档（缺星火表时退化为「全 0，纯 hash」）：
+ *   0 四级核心词（星火 1439 收录）—— 考点词，先学；892 张未学池里占 533，够 59 天
+ *   1 其余（超纲但语料里见得到）
+ *   2 语料里几乎不出现的（df<3）—— 多半是生僻词，靠后
+ *   3 已认识的基础词（BASE，见上）—— 沉底不删
+ *  老写法是纯 hash，等于随机撒：book(278) 和 abnormally 机会一样。 */
+const tierOf = (term) => {
+  if (!SX.size) return 0;
+  const t = String(term || '').toLowerCase();
+  if (SX.has(t)) return 0;
+  if (BASE.has(t)) return 3;
+  return dfOf(t) < 3 ? 2 : 1;
+};
+
 
 // ---------- 队列：笔记 / 到期 / 缺口 / 新词 轮转，同源不连着出 ----------
 /** 全局新词配额：按 newSplit 比例分（总量调小时各科等比缩，不会把排在最后的科饿死），
@@ -288,7 +311,12 @@ function buildQueue(ability, limit, opt) {
     // 新词顺序：custom（手动加的有目的性，先学）→ 真实语料里出现得多的 → 其余按 hash。
     // 老写法是「其余按 hash」，等于随机撒：出现 20 次的词和出现 0 次的词机会一样。
     // 词频取自 cooc.js 的 df（26282 句例句里出现过多少句），没有 cooc.json 时退化为纯 hash。
-    b.new.sort((x, y) => (x.c.custom ? 0 : 1) - (y.c.custom ? 0 : 1) || byK(x.key, y.key));
+    // 新词顺序：优先档 → custom → hash。优先级看 tierOf（核心词 → 常见 → 生僻 → 已认识的基础词沉底）。
+    b.new.sort((x, y) => tierOf(x.c.term || x.key) - tierOf(y.c.term || y.key) || (x.c.custom ? 0 : 1) - (y.c.custom ? 0 : 1) || byK(x.key, y.key));
+    // 同一个词只留一张：四科题库各有一张 navigation，rel 里还有一张辨析卡 r-navigation，
+    // 两路都当「没学过的新词」推进来就会一天出两张同词。（card 排在 drill 前，保留词卡）
+    const seenNew = new Set();
+    b.new = b.new.filter((x) => { const t = String(x.c.term || x.key).toLowerCase(); if (!t || seenNew.has(t)) return false; seenNew.add(t); return true; });
     const cap = Number(R.newCap || 0); if (cap > 0) b.new = b.new.slice(0, cap);   // 每日新词上限：批量加词不再一次灌爆队列
   }
   // 新词配额统一收口（写作分支原先漏了 cap，writing 会一次灌 24 个）：

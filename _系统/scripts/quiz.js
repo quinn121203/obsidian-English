@@ -31,6 +31,18 @@ const bigrams = (s) => { const t = String(s || '').replace(/[^\u4e00-\u9fa5]/g, 
 const overlap = (a, b) => { const B = bigrams(b); let n = 0; for (const g of bigrams(a)) if (B.has(g)) n++; return n; };
 const h32 = (s) => { let h = 2166136261; for (const ch of String(s)) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
 
+/* 和 vocab.js 的 tierOf 同一套优先级：四级核心词（星火 1439）→ 常见 → 生僻 → 已认识的基础词沉底。
+   补题顺序必须跟着它，否则「先补哪 400 个词」和「先学哪 400 个词」还是两回事。 */
+const SXW = new Set(has(d('_系统/词表/星火1439.txt')) ? read(d('_系统/词表/星火1439.txt')).split(/\r?\n/).map((x) => x.trim().toLowerCase()).filter(Boolean) : []);
+const DFD = has(d('_系统/tmp/cooc.json')) ? (JSON.parse(read(d('_系统/tmp/cooc.json'))).df || {}) : {};
+const tierOf = (t) => {
+  if (!SXW.size) return 0;
+  const l = String(t).toLowerCase();
+  if (SXW.has(l)) return 0;
+  if ((DFD[l] || 0) >= 50) return 3;
+  return (DFD[l] || 0) < 3 ? 2 : 1;
+};
+
 if (has(WF)) for (const f of fs.readdirSync(WF).filter((x) => x.endsWith('.md'))) {
   const t = read(path.join(WF, f)), term = f.replace(/\.md$/, '');
   const m = /\*\*核心义\*\*[：:][ \t]*(.*)/.exec(t);
@@ -86,19 +98,21 @@ if (has_('pool')) {
     byPri[p] = (byPri[p] || 0) + 1;
     cands.push(term);
   }
-  cands.sort((a, b) => h32(a) - h32(b));                      // 就是队列顺序
+  cands.sort((a, b) => tierOf(a) - tierOf(b) || h32(a) - h32(b));   // 就是队列顺序
   const list = cands.slice(0, N);
   // 队列前面还压着多少张已有新词（学过的不算）
   const stFile = d('_系统/logs/state.json');
   const ws = new Map((has(stFile) ? JSON.parse(read(stFile)).words || [] : []).map((w) => [w[0], { level: w[1], due: w[3] }]));
   const fresh = (t) => { const w = ws.get(t) || {}; return !Number(w.level) && !w.due; };
-  const custN = cardsOf('custom').filter((c) => c.term && fresh(c.term)).length;
-  const existing = ['reading', 'quiz'].flatMap((f) => cardsOf(f).filter((c) => c.term && fresh(c.term) && !c.custom).map((c) => c.term));
-  // 池词补上题以后不是排在所有新词后面，而是按 h32 插进非 custom 组里 —— 数一下有几张顶在它前面
-  const head = list.length ? existing.filter((t) => h32(t) < h32(list[0])).length : 0;
+  // 队列位置：按 vocab.js 的 (tier → custom → h32) 三键比较，补上题以后就插在这个位置
+  const pos = (t, cu) => `${tierOf(t)}${cu ? '0' : '1'}${String(h32(t)).padStart(10, '0')}`;
+  const freshCards = ['custom', 'reading', 'quiz'].flatMap((f) => cardsOf(f).filter((c) => c.term && fresh(c.term)).map((c) => ({ t: c.term, cu: f === 'custom' })));
+  const p0 = list.length ? pos(list[0], false) : '';
+  const ahead = list.length ? freshCards.filter((x) => pos(x.t, x.cu) < p0).length : 0;
+  const custAhead = list.length ? freshCards.filter((x) => x.cu && pos(x.t, x.cu) < p0).length : 0;
   put(path.join(TMP, 'pool.json'), JSON.stringify(list.map((term) => ({ term })), null, 1) + '\n');
   console.log(`可补池 ${cands.length}（${Object.entries(byPri).map(([k, v]) => `${k} ${v}`).join(' / ')}）→ 取 ${list.length} 个 → _系统/tmp/pool.json`);
-  console.log(`队列前排：custom ${custN} 张 + 非 custom 里 h32 更小的 ${head} 张 → 这批题约在第 ${custN + head + 1} 位登场（9 张/天 ≈ 第 ${Math.ceil((custN + head + 1) / 9)} 天）`);
+  console.log(`队列已压 ${ahead} 张在前面（其中 custom ${custAhead}）→ 这批题第 ${ahead + 1} 位登场（9 张/天 ≈ 第 ${Math.ceil((ahead + 1) / 9)} 天）`);
   process.exit(0);
 }
 
