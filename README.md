@@ -81,12 +81,12 @@ streak: 0
 
 ```js
 LEVEL = { again: 0, hard: 1, good: 2, easy: 3 }
-STEP  = { again: [1], hard: [2], good: [1,3,7,15], easy: [2,5,12,25] }
+STEP  = { again: [1], hard: [4], good: [1,4,10,25,50,180], easy: [2,6,15,35,70,240] }
 ```
 
 队列不是「一档抽干再下一档」，而是**轮转取牌**（`note, due, gap, new, note, due, new`），再加一条同源节流：上一张的出处和候选一样就跳过，同一篇错题不会连着出。
 
-义项卡有独立曲线（`state.senses["s-promise-0"]`），一个义项到期会把词单独拉进队列，不用等整词到期。
+义项卡（`sn-<词>-<n>`，来自 `cards/senses.json`）进度记在 `notes` 段，**答对即毕业**（due 推到十年后）——它是认知拓展，不是记忆维持。每天最多 `rules.snCap`（20）张，同一个词一轮只出一种义项。
 
 ## 接 Supabase（可选）
 

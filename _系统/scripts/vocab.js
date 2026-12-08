@@ -17,12 +17,16 @@ const args = (argv) => { const o = { _: [] }; for (let i = 0; i < argv.length; i
 // ---------- 配置：目录名 / 错题字段都能换 ----------
 const SUB = { word: '词汇/词卡', gap: '词汇/缺口', log: '_系统/logs', tpl: '_系统/templates', app: '_系统/app', cards: '_系统/app/cards', inbox: '_系统/inbox', wr: '写作', sp: '口语' };
 const NEW_SPLIT0 = { reading: 5, listening: 2, writing: 1, speaking: 1 };   // 基准，config 覆盖时以它为底
-const LIMIT0 = { reading: 55, listening: 18, writing: 10, speaking: 12 };   // 每科每日上限，合计约 95 张（实际约 80 张，看库存）
+const LIMIT0 = { reading: 60, listening: 18, writing: 10, speaking: 12 };   // 每科每日上限，合计约 100 张（实际约 92 张，看库存）
 const R = {
   qid: 'Q\\d+', stem: '题目', right: '正确答案', raw: '原文', mine: '我的答案', why: '错因',
   newCap: 20,                                  // 单能力兜底上限（下面 newTotal 才是真配额）
   newTotal: 9,                                 // 一天所有能力加起来的新词总量 —— 真正该管的是这个数
   newSplit: { ...NEW_SPLIT0 },                 // 基础份额，合计 = newTotal
+  // 专项卡每日配额。义项卡是「一词多义」的认知拓展，答对一次就退役（due +3650），
+  // 但每学一个词平均带出 2.79 张，9 个新词/天就是 25 张的进水口；原来只开 9 张/天，
+  // 每天净积压 16 张，义项永远追不上进度。20 ≈ 每个已学词每天都能轮到一次。
+  snCap: 20, syCap: 6, drillCap: 3,
 };
 const KINDS = ['reading', 'listening', 'writing', 'speaking'], RATES = ['again', 'hard', 'good', 'easy'], MASK = '____';
 const LVL = { again: 0, hard: 1, good: 2, easy: 3 };
@@ -289,13 +293,13 @@ function buildQueue(ability, limit, opt) {
         // 这 15 个词一个都没进过新词队列。4032 张义项卡覆盖 1447 词，已学只有 22 词 → 真正配得上的只有 63 张。
         // 所以这两类先过一道「词卡 level > 0」的闸；辨析卡（r-）是词与词的对比，不要求先学过。
         if (c0.sub === 'sn' || c0.sub === 'sy') { const w0 = ws.get(String(c0.term || '')); if (!w0 || !(Number(w0.level) > 0)) continue; }
-        if (c0.sub === 'sy') { if (syN++ >= 6) continue; }             // 识义卡单独配额，别跟辨析卡挤
+        if (c0.sub === 'sy') { if (syN++ >= Number(R.syCap || 6)) continue; }             // 识义卡单独配额，别跟辨析卡挤
         else if (c0.sub === 'sn') {                                    // 义项卡：同一个词本轮只出一种义项，别一天撞四次 account
           if (snSeen.has(c0.term)) continue;
-          if (snN++ >= 9) continue;
+          if (snN++ >= Number(R.snCap || 20)) continue;
           snSeen.add(c0.term);
         }
-        else if (c0.from === 'drill' && relN++ >= 3) continue;         // 辨析卡每轮最多 3 张，不会一次糊上来
+        else if (c0.from === 'drill' && relN++ >= Number(R.drillCap || 3)) continue;         // 辨析卡每轮最多 3 张，不会一次糊上来
         push(c0.sub === 'sy' ? 'sy' : c0.sub === 'sn' ? 'sn' : 'note', c0, { due: sdue, level: Number(s.level || 0), streak: Number(s.streak || 0) });
         continue;
       }

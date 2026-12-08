@@ -295,7 +295,10 @@ if (require.main === module) (async () => {
     const cands = pack.sents || [];
     const core = coreOf(term);
     const mp = mainPos(core, pack.senses);
-    const all = cands.map((c) => score(c, term, core, mp));
+    // 单张卡出错（正则 / 脏数据）不该让整轮 1700 个词的拉取全废：记下来跳过，下轮再看
+    let all = [];
+    try { all = cands.map((c) => score(c, term, core, mp)); }
+    catch (e) { rows.push({ term, err: '打分异常 ' + e.message, cands: cands.length, why: [] }); process.stdout.write(`\r${i}/${list.length} ${term} 打分异常   `); continue; }
     const ok = all.filter((x) => x.score != null).sort((a, b) => b.score - a.score);
     const why = [...new Set(all.filter((x) => x.score == null).map((x) => x.reason))];
     for (const w of why) reasons[w] = (reasons[w] || 0) + 1;
