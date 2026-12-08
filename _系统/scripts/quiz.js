@@ -50,21 +50,33 @@ const pool = new Map();
 const cleanZh = (z) => !!z && z.length >= 2 && z.length <= 14 && !/[【】\[\]a-zA-Z]/.test(z) && /[\u4e00-\u9fa5]{2}/.test(z);
 for (const [t, o] of md) { const z = o.segs[0]; if (!cleanZh(z)) continue; if (!pool.has(o.kind)) pool.set(o.kind, new Set()); pool.get(o.kind).add(z); }
 
-/** --pool N：从「没题可出的空卡」里等距抽 N 个词，写成 sents.js 的 --file 清单 */
+/** --pool N：按「进队名次」取词，不按字母 / 不按 priority 比例。
+ *  buildQueue 里新词的排序是「custom 优先，其余按 h32(term)」；空卡都还没有题目，
+ *  补上题以后一律落在非 custom 组，谁先被排到完全由 h32 决定 —— 所以这里用同一个 h32 排序取前 N，
+ *  补出来的题就紧接在现有新词后面，不必在队尾等两个月（老写法按字母等距抽，和队列顺序毫无关系）。 */
 if (has_('pool')) {
   const N = Number(arg('pool', 200)) || 200;
-  const core = [], exam = [], scene = [];
+  const cands = [], byPri = {};
   for (const f of fs.readdirSync(WF).filter((x) => x.endsWith('.md'))) {
     const term = f.replace(/\.md$/, '');
     if (taken.has(term.toLowerCase()) || meaning.has(term) || !md.has(term)) continue;
-    const p = (/^priority:[ \t]*(.*)$/m.exec(read(path.join(WF, f))) || [])[1];
-    (p === 'core' ? core : p === 'scene' ? scene : exam).push(term);
+    const p = ((/^priority:[ \t]*(.*)$/m.exec(read(path.join(WF, f))) || [])[1] || 'exam').trim();
+    byPri[p] = (byPri[p] || 0) + 1;
+    cands.push(term);
   }
-  const pick = (a, k) => { const step = a.length / Math.max(1, k), out = []; for (let i = 0; i < k && Math.floor(i * step) < a.length; i++) out.push(a.sort()[Math.floor(i * step)]); return out; };
-  const nCore = Math.min(core.length, Math.round(N * 0.3)), nScene = Math.min(scene.length, Math.round(N * 0.05));
-  const list = [...pick(core, nCore), ...pick(scene, nScene), ...pick(exam, N - nCore - nScene)];
+  cands.sort((a, b) => h32(a) - h32(b));                      // 就是队列顺序
+  const list = cands.slice(0, N);
+  // 队列前面还压着多少张已有新词（学过的不算）
+  const stFile = d('_系统/logs/state.json');
+  const ws = new Map((has(stFile) ? JSON.parse(read(stFile)).words || [] : []).map((w) => [w[0], { level: w[1], due: w[3] }]));
+  const fresh = (t) => { const w = ws.get(t) || {}; return !Number(w.level) && !w.due; };
+  const custN = cardsOf('custom').filter((c) => c.term && fresh(c.term)).length;
+  const existing = ['reading', 'quiz'].flatMap((f) => cardsOf(f).filter((c) => c.term && fresh(c.term) && !c.custom).map((c) => c.term));
+  // 池词补上题以后不是排在所有新词后面，而是按 h32 插进非 custom 组里 —— 数一下有几张顶在它前面
+  const head = list.length ? existing.filter((t) => h32(t) < h32(list[0])).length : 0;
   put(path.join(TMP, 'pool.json'), JSON.stringify(list.map((term) => ({ term })), null, 1) + '\n');
-  console.log(`空卡可出题 ${core.length + exam.length + scene.length}（core ${core.length} / exam ${exam.length} / scene ${scene.length}）→ 抽 ${list.length} 个 → _系统/tmp/pool.json`);
+  console.log(`可补池 ${cands.length}（${Object.entries(byPri).map(([k, v]) => `${k} ${v}`).join(' / ')}）→ 取 ${list.length} 个 → _系统/tmp/pool.json`);
+  console.log(`队列前排：custom ${custN} 张 + 非 custom 里 h32 更小的 ${head} 张 → 这批题约在第 ${custN + head + 1} 位登场（9 张/天 ≈ 第 ${Math.ceil((custN + head + 1) / 9)} 天）`);
   process.exit(0);
 }
 
